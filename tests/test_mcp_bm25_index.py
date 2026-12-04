@@ -8,6 +8,7 @@ from packages.mcp_repo_server.server import (
     MAX_CHUNK_LINES,
     MAX_READ_FILE_LINES,
     REPO_ROOT,
+    _safe_resolve,
     format_trimmed_snippet,
     get_symbol_index,
     read_file_range,
@@ -136,3 +137,37 @@ def test_startup_fastapi_index_and_read_file_range_cap():
     # Verify path traversal is still blocked.
     with pytest.raises(ValueError, match="Path traversal blocked"):
         read_file_range("../../pyproject.toml", start_line=1, end_line=10)
+
+
+def test_symlink_and_path_traversal_hardening(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_file = outside / "secret.py"
+    secret_file.write_text("def leaked_secret(): return 'TOP_SECRET'\n", encoding="utf-8")
+
+    legit_dir = repo / "pkg"
+    legit_dir.mkdir()
+    (legit_dir / "safe.py").write_text("def safe_fn(): return 1\n", encoding="utf-8")
+
+    # Plant both a symlinked file and a symlinked directory inside repo pointing outside!
+    (legit_dir / "evil_file.py").symlink_to(secret_file)
+    (legit_dir / "evil_dir").symlink_to(outside)
+
+    # 1. Index builder must never follow symlinks or index leaked_secret.
+    idx = BM25ASTIndex.build(repo)
+    symbols = [c.symbol for c in idx.chunks]
+    assert "safe_fn" in symbols
+    assert "leaked_secret" not in symbols
+
+    # 2. _safe_resolve must block symlink files, symlink dirs, absolute paths, and NUL bytes.
+    with pytest.raises(ValueError):
+        _safe_resolve("pkg/evil_file.py", root=repo)
+    with pytest.raises(ValueError):
+        _safe_resolve("pkg/evil_dir/secret.py", root=repo)
+    with pytest.raises(ValueError):
+        _safe_resolve("/etc/passwd", root=repo)
+    with pytest.raises(ValueError):
+        _safe_resolve("pkg/safe.py\x00.txt", root=repo)
+

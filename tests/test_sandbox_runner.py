@@ -2,6 +2,9 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+from pydantic import ValidationError
+
 from packages.sandbox.runner import (
     DockerSandboxRunner,
     MAX_OUTPUT_CHARS,
@@ -45,7 +48,8 @@ def test_build_docker_command_security_hardening(tmp_path: Path):
     )
     cmd = build_docker_command(test_dir, cfg, container_name="patcharena-repro-abc")
 
-    assert cmd[:3] == ["docker", "run", "--rm"]
+    assert cmd[:4] == ["docker", "run", "--rm", "--init"]
+    assert "--user=65534:65534" in cmd
     assert "--network=none" in cmd
     assert "--memory=256m" in cmd
     assert "--memory-swap=256m" in cmd
@@ -184,3 +188,45 @@ def test_verify_repro_in_sandbox_tool_wrapper(mock_run: MagicMock):
     assert payload["status"] == "reproduced"
     assert payload["reproduced"] is True
     assert "command" not in payload
+
+
+def test_sandbox_config_rejects_unsafe_parameters():
+    with pytest.raises(ValidationError):
+        SandboxConfig(image="--privileged")
+    with pytest.raises(ValidationError):
+        SandboxConfig(network_mode="host")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        SandboxConfig(memory_limit="512m; rm -rf /")
+    with pytest.raises(ValidationError):
+        SandboxConfig(cpu_limit="999")
+
+
+@patch("packages.sandbox.runner.subprocess.run")
+def test_run_pytest_repro_cleans_up_container_on_interrupt_and_docker_daemon_error(
+    mock_run: MagicMock,
+):
+    cleanup_ok = subprocess.CompletedProcess(
+        args=["docker", "rm", "-f"], returncode=0, stdout="", stderr=""
+    )
+    mock_run.side_effect = [KeyboardInterrupt(), cleanup_ok]
+
+    runner = DockerSandboxRunner(SandboxConfig(repo_path=None))
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_pytest_repro(VALID_REPRO_TEST)
+
+    assert mock_run.call_count == 2
+    assert mock_run.call_args_list[1].args[0][:3] == ["docker", "rm", "-f"]
+
+    # Docker CLI error code >= 125 also triggers defensive container cleanup.
+    mock_run.reset_mock()
+    mock_run.side_effect = [
+        subprocess.CompletedProcess(
+            args=["docker", "run"], returncode=125, stdout="", stderr="daemon error"
+        ),
+        cleanup_ok,
+    ]
+    res = runner.run_pytest_repro(VALID_REPRO_TEST)
+    assert res.status == "sandbox_error"
+    assert mock_run.call_count == 2
+    assert mock_run.call_args_list[1].args[0][:3] == ["docker", "rm", "-f"]
+

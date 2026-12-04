@@ -11,12 +11,12 @@
 ```text
                        ┌─────────────────────────────────────────────┐
                        │   React + TypeScript Live Trace Dashboard   │
-                       │   (apps/web · SSE DAG · Injection Simulator)│
+                       │   (apps/web :5173 · SSE DAG · Injection Sim)│
                        └──────────────────────┬──────────────────────┘
                                               │ POST /api/triage/stream (SSE)
                                               │ GET  /metrics, /api/demo/issues
                        ┌──────────────────────▼──────────────────────┐
-                       │         FastAPI Backend (apps/api)          │
+                       │      FastAPI Backend (apps/api :8080)       │
                        │    Replay Mode (zero-API)  |  Live ADK Mode │
                        └──────────────────────┬──────────────────────┘
                                               │
@@ -33,7 +33,7 @@
                        │   │ (<=6 MCP) │  │ Auditor  │  │ Verifier │ │
                        │   └─────┬─────┘  └────┬─────┘  └────┬─────┘ │
                        │         │             │             │       │
-                       │  MCP Streamable HTTP  │      docker run --rm│
+                       │  MCP HTTP (:8000)     │      docker run --rm│
                        │  BM25+AST (555 syms)  │      --network=none │
                        │  read_file <=80 lines │      512m / 1CPU/30s│
                        │         │             │             │       │
@@ -43,6 +43,15 @@
                        │     Strict Pydantic v2 TriagePlan           │
                        └─────────────────────────────────────────────┘
 ```
+
+### Standardized Port Map (Zero Collisions)
+
+| Service | Port | Purpose |
+| :--- | :---: | :--- |
+| **MCP Repo Server** (`packages/mcp_repo_server/server.py`) | `8000` | Read-only Streamable HTTP MCP server + BM25+AST symbol index |
+| **ADK Web** (`uv run adk web agents`) | `8001` | Reserved for Google ADK interactive developer UI |
+| **FastAPI Backend** (`apps/api/main.py`) | `8080` | SSE streaming triage API, `/metrics`, and Replay Mode traces |
+| **React Dashboard** (`apps/web`) | `5173` | Vite + TypeScript Live 3-Branch DAG UI |
 
 ---
 
@@ -55,28 +64,30 @@ Evaluated across 6 real FastAPI issues (`#16417`, `#16010`, `#15764`, `#15762`, 
 | `single` (`single_triage_agent`) | 6 | 100% | 100.0% | 100% | 62.38s | 350,988 | 22.00 |
 | `parallel` (`patcharena_pipeline`) | 6 | 100% | 100.0% | 100% | 64.51s (+3.4%) | **295,733 (-15.7%)** | **17.67 (-19.7%)** |
 
-**Key v1 Upgrades (Milestone 2 & 3):**
-- **Local BM25 + AST Symbol Index** (`packages/mcp_repo_server/server.py`): Pure-Python Okapi BM25 + `ast` symbol retrieval (`retrieve_relevant_chunks`, ≤40 lines/chunk) + hard 80-line cap on `read_file_range`.
-- **Deterministic Circuit Breaker & Output Budgets** (`agents/patcharena/agent.py`): ADK `before_tool_callback` enforces max **6 MCP calls/run** per invocation, clamps line ranges, and caps `max_output_tokens` across all agents.
-- **Isolated Docker Sandbox Verifier** (`packages/sandbox/runner.py`): Runs generated `pytest` repros inside ephemeral hardened containers (`--network=none`, `--read-only`, `--cap-drop=ALL`, memory/CPU/PID limits, 30s timeout with container cleanup).
-- **Zero-API Replay Dashboard** (`apps/api/main.py`, `apps/web/`): Interactive 3-branch DAG visualizer with Replay & Live modes, live MCP budget meter, and a one-click **Prompt Injection Attack Simulator**.
+**Key v1 Upgrades & AppSec Hardening:**
+- **Local BM25 + AST Symbol Index** ([`packages/mcp_repo_server/server.py`](packages/mcp_repo_server/server.py)): Pure-Python Okapi BM25 + `ast` symbol retrieval (`retrieve_relevant_chunks`, ≤40 lines/chunk), 80-line `read_file_range` cap, and symlink-safe `os.walk(followlinks=False)` containment.
+- **Deterministic Circuit Breaker & Output Budgets** ([`agents/patcharena/agent.py`](agents/patcharena/agent.py)): ADK `before_tool_callback` enforces max **6 MCP calls/run** per invocation, clamps line ranges, and caps `max_output_tokens` across all agents.
+- **Isolated Docker Sandbox Verifier** ([`packages/sandbox/runner.py`](packages/sandbox/runner.py)): Runs generated `pytest` repros inside non-root (`65534:65534`) ephemeral containers (`--init`, `--network=none`, `--read-only`, `--cap-drop=ALL`, memory/CPU/PID limits, 30s timeout, `finally:` `docker rm -f` cleanup).
+- **Zero-API Replay Dashboard** ([`apps/api/main.py`](apps/api/main.py), [`apps/web/`](apps/web/)): Interactive 3-branch DAG visualizer with strict payload limits (`32 KiB`), SSE client-disconnect cleanup, MCP budget meter, and a one-click **Prompt Injection Attack Simulator**.
 
-Read the full engineering analysis and trade-offs in [**`DECISIONS.md`**](DECISIONS.md).
+Further reading:
+- [**`DECISIONS.md`**](DECISIONS.md) — Architecture trade-offs and v0 → v1 evolution
+- [**`FAILURE_LOG.md`**](FAILURE_LOG.md) — Production failure modes caught and mitigated
 
 ---
 
 ## Quickstart
 
-### 1. Run the FastAPI Backend (Replay Mode — Zero API Keys Required)
+### 1. Run the FastAPI Backend on `:8080` (Replay Mode — Zero API Keys Required)
 
 ```bash
 uv sync
-uv run uvicorn apps.api.main:app --reload --port 8000
+uv run uvicorn apps.api.main:app --reload --port 8080
 ```
 
-> Optional: Set `GOOGLE_API_KEY` and start the MCP repo server (`uv run python packages/mcp_repo_server/server.py`) to enable **Live Mode**.
+> Optional: Set `GOOGLE_API_KEY` and start the MCP repo server on `:8000` (`uv run python packages/mcp_repo_server/server.py`) to enable **Live Mode**.
 
-### 2. Run the React + TypeScript Dashboard
+### 2. Run the React + TypeScript Dashboard on `:5173`
 
 ```bash
 cd apps/web

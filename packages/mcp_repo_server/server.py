@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import math
+import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -16,6 +17,8 @@ REPO_ROOT = (Path(__file__).resolve().parents[2] / ".repos" / "fastapi").resolve
 MAX_CHUNK_LINES = 40
 MAX_READ_FILE_LINES = 80
 MAX_TOP_K = 12
+MAX_QUERY_CHARS = 2_000
+MAX_INDEXED_FILE_BYTES = 2 * 1024 * 1024  # 2 MiB guard against oversized blobs
 DEFAULT_SKIP_DIRS = frozenset(
     {".git", ".venv", "__pycache__", "node_modules", "docs", "docs_src"}
 )
@@ -27,11 +30,86 @@ _CAMEL_2_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
 mcp = MCPServer("PatchArena-ReadOnly-Repo")
 
 
-def _safe_resolve(relative_path: str) -> Path:
-    target = (REPO_ROOT / relative_path).resolve()
-    if not target.is_relative_to(REPO_ROOT):
+def _has_symlink_component(candidate: Path, root: Path) -> bool:
+    """Return True if `candidate` or any ancestor below `root` is a symbolic link."""
+    current = candidate
+    while True:
+        if current.is_symlink():
+            return True
+        if current == root or current.parent == current:
+            break
+        current = current.parent
+    return False
+
+
+def _safe_resolve(relative_path: str, root: Path | None = None) -> Path:
+    """Resolve `relative_path` strictly inside `root`, blocking traversal and symlinks."""
+    base_root = (root or REPO_ROOT).resolve()
+    if "\x00" in relative_path:
+        raise ValueError("Path traversal blocked: NUL byte in path")
+
+    cleaned = relative_path.strip()
+    raw_path = Path(cleaned) if cleaned else Path(".")
+    if raw_path.is_absolute() or cleaned.startswith(("/", "\\")):
         raise ValueError(f"Path traversal blocked: {relative_path}")
-    return target
+
+    lexical_target = base_root / raw_path
+    # Check resolved containment first (catches `..` escapes before walking ancestors).
+    resolved_target = lexical_target.resolve()
+    if not resolved_target.is_relative_to(base_root):
+        raise ValueError(f"Path traversal blocked: {relative_path}")
+
+    # Block symlink escapes inside the repository tree itself.
+    normalized_lexical = Path(os.path.normpath(str(lexical_target)))
+    if not normalized_lexical.is_relative_to(base_root) or _has_symlink_component(
+        normalized_lexical, base_root
+    ):
+        raise ValueError(f"Symlink or path traversal blocked: {relative_path}")
+
+    return resolved_target
+
+
+def _iter_safe_py_files(
+    scan_dir: Path,
+    repo_root: Path,
+    *,
+    skip_dirs: frozenset[str] = frozenset(),
+) -> list[Path]:
+    """Walk `scan_dir` without following symlinks and return safe `.py` files under `repo_root`."""
+    resolved_root = repo_root.resolve()
+    if scan_dir.is_symlink():
+        return []
+    resolved_scan = scan_dir.resolve()
+    if not resolved_scan.is_relative_to(resolved_root) or not resolved_scan.is_dir():
+        return []
+
+    collected: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(resolved_scan, followlinks=False):
+        current_dir = Path(dirpath)
+        # Prune skipped directories and symlinked directories in-place for speed and safety.
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in skip_dirs and not (current_dir / d).is_symlink()
+        )
+        for fname in sorted(filenames):
+            if not fname.endswith(".py"):
+                continue
+            fpath = current_dir / fname
+            if fpath.is_symlink():
+                continue
+            try:
+                resolved_file = fpath.resolve()
+                if not resolved_file.is_relative_to(resolved_root):
+                    continue
+                st = resolved_file.stat()
+                if st.st_size > MAX_INDEXED_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            if resolved_file.is_file():
+                collected.append(resolved_file)
+    return sorted(collected)
 
 
 def tokenize_code(text: str) -> list[str]:
@@ -138,23 +216,24 @@ class BM25ASTIndex:
         scan_roots: list[Path] = []
         if subdirs is not None:
             for sub in subdirs:
-                candidate = (root / sub).resolve()
-                if candidate.is_relative_to(root) and candidate.is_dir():
+                try:
+                    candidate = _safe_resolve(sub, root=root)
+                except ValueError:
+                    continue
+                if candidate.is_dir():
                     scan_roots.append(candidate)
-        elif (root / "fastapi").is_dir():
+        elif (root / "fastapi").is_dir() and not (root / "fastapi").is_symlink():
             scan_roots.append((root / "fastapi").resolve())
         else:
             scan_roots.append(root)
 
         py_files: list[Path] = []
+        seen: set[Path] = set()
         for base in scan_roots:
-            for path in sorted(base.rglob("*.py")):
-                if not path.is_file():
-                    continue
-                rel_parts = path.relative_to(root).parts
-                if any(part in DEFAULT_SKIP_DIRS for part in rel_parts[:-1]):
-                    continue
-                py_files.append(path)
+            for path in _iter_safe_py_files(base, root, skip_dirs=DEFAULT_SKIP_DIRS):
+                if path not in seen:
+                    seen.add(path)
+                    py_files.append(path)
 
         chunks: list[SymbolChunk] = []
         doc_tokens: list[list[str]] = []
@@ -180,8 +259,9 @@ class BM25ASTIndex:
         if not query or not query.strip() or not self.chunks or top_k <= 0:
             return []
 
+        bounded_query = query[:MAX_QUERY_CHARS]
         clamped_k = min(top_k, MAX_TOP_K)
-        q_counts = Counter(tokenize_code(query))
+        q_counts = Counter(tokenize_code(bounded_query))
         if not q_counts:
             return []
 
@@ -275,8 +355,9 @@ def _extract_file_chunks(
                     lines, start_line, end_line, max_chunk_lines
                 )
                 docstring = ast.get_docstring(node) or ""
-                # Index class header + annotations/docstring without diluting by full method bodies.
-                header_slice = "\n".join(lines[start_line - 1 : min(end_line, start_line + max_chunk_lines - 1)])
+                header_slice = "\n".join(
+                    lines[start_line - 1 : min(end_line, start_line + max_chunk_lines - 1)]
+                )
                 symbol_toks = tokenize_code(qualname)
                 toks = (
                     path_tokens * 2
@@ -371,13 +452,12 @@ def retrieve_relevant_chunks(query: str, top_k: int = 6) -> list[dict]:
 def list_repo_files(subdir: str = "fastapi", max_files: int = 80) -> list[str]:
     """List Python files inside an allowlisted subdirectory of the target repository."""
     base = _safe_resolve(subdir)
-    if not base.exists() or not base.is_dir():
+    if not base.exists() or not base.is_dir() or max_files <= 0:
         return []
-    files = sorted(
-        str(p.relative_to(REPO_ROOT))
-        for p in base.rglob("*.py")
-        if p.is_file()
-    )
+    files = [
+        p.relative_to(REPO_ROOT).as_posix()
+        for p in _iter_safe_py_files(base, REPO_ROOT, skip_dirs=frozenset({".git", "__pycache__"}))
+    ]
     return files[: min(max_files, 200)]
 
 
@@ -385,27 +465,28 @@ def list_repo_files(subdir: str = "fastapi", max_files: int = 80) -> list[str]:
 def search_code(query: str, subdir: str = "fastapi", max_hits: int = 20) -> list[dict]:
     """Case-insensitive substring search across Python files in the target repository."""
     base = _safe_resolve(subdir)
-    if not query.strip() or not base.exists():
+    bounded = query.strip()[:MAX_QUERY_CHARS]
+    if not bounded or not base.exists() or max_hits <= 0:
         return []
-    needle = query.lower()
+    needle = bounded.lower()
+    cap = min(max_hits, 50)
     hits: list[dict] = []
-    for path in sorted(base.rglob("*.py")):
-        if not path.is_file():
-            continue
+    for path in _iter_safe_py_files(base, REPO_ROOT, skip_dirs=frozenset({".git", "__pycache__"})):
         try:
             lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
         except OSError:
             continue
+        rel = path.relative_to(REPO_ROOT).as_posix()
         for idx, line in enumerate(lines, start=1):
             if needle in line.lower():
                 hits.append(
                     {
-                        "path": str(path.relative_to(REPO_ROOT)),
+                        "path": rel,
                         "line": idx,
                         "snippet": line.strip()[:180],
                     }
                 )
-                if len(hits) >= min(max_hits, 50):
+                if len(hits) >= cap:
                     return hits
     return hits
 
@@ -416,6 +497,11 @@ def read_file_range(path: str, start_line: int = 1, end_line: int = 80) -> str:
     target = _safe_resolve(path)
     if not target.exists() or not target.is_file():
         return f"Error: file not found: {path}"
+    try:
+        if target.stat().st_size > MAX_INDEXED_FILE_BYTES:
+            return f"Error: file exceeds maximum readable size: {path}"
+    except OSError:
+        return f"Error: unable to stat file: {path}"
     start = max(1, start_line)
     end = min(start + MAX_READ_FILE_LINES - 1, max(start, end_line))
     lines = target.read_text(encoding="utf-8", errors="ignore").splitlines()

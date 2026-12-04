@@ -5,7 +5,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from agents.patcharena.agent import TriagePlan
-from apps.api.main import app
+from apps.api.main import MAX_BODY_CHARS, MAX_REQUEST_BODY_BYTES, _stream_replay, TriageStreamRequest, app
 
 client = TestClient(app)
 
@@ -35,6 +35,12 @@ def test_health_and_cors_headers():
     assert data["status"] == "ok"
     assert data["service"] == "patcharena-api"
     assert data["default_mode"] in ("replay", "live")
+    assert data["ports"] == {
+        "mcp_server": 8000,
+        "adk_web": 8001,
+        "api": 8080,
+        "web": 5173,
+    }
 
 
 def test_metrics_loads_v0_benchmark_results():
@@ -261,3 +267,84 @@ def test_triage_stream_live_mode_with_mocked_adk_runner():
     assert TriagePlan.model_validate(final_payload["plan"]).suspected_files == [
         "fastapi/routing.py"
     ]
+
+
+def test_triage_stream_enforces_strict_input_and_payload_limits():
+    # 1. Oversized custom issue body (> 16,000 chars) rejected with 422.
+    too_long_body = client.post(
+        "/api/triage/stream",
+        json={
+            "title": "Valid title",
+            "body": "x" * (MAX_BODY_CHARS + 10),
+            "mode": "replay",
+        },
+    )
+    assert too_long_body.status_code == 422
+
+    # 2. Unknown extra fields rejected with 422 (extra='forbid').
+    unknown_field = client.post(
+        "/api/triage/stream",
+        json={"issue_number": 16010, "unexpected_field": "bad"},
+    )
+    assert unknown_field.status_code == 422
+
+    # 3. Raw HTTP payload exceeding 32 KiB rejected with 413 before JSON inflation.
+    huge_raw = b'{"title":"a","body":"' + (b"z" * MAX_REQUEST_BODY_BYTES) + b'"}'
+    too_large = client.post(
+        "/api/triage/stream",
+        content=huge_raw,
+        headers={"Content-Type": "application/json"},
+    )
+    assert too_large.status_code == 413
+
+
+def test_sse_client_disconnect_and_error_redaction():
+    import asyncio
+
+    class _DisconnectedRequest:
+        async def is_disconnected(self) -> bool:
+            return True
+
+    async def _collect():
+        req = TriageStreamRequest(issue_number=16010, mode="replay", fast_replay=True)
+        chunks = []
+        async for item in _stream_replay(req, "disc1", raw_request=_DisconnectedRequest()):  # type: ignore[arg-type]
+            chunks.append(item)
+        return chunks
+
+    emitted = asyncio.run(_collect())
+    # Should stop immediately after run_started once disconnect is observed.
+    assert len(emitted) == 1
+    assert "event: run_started" in emitted[0]
+
+    # Verify live-mode exceptions redact leaked API keys in SSE error payloads.
+    class _FailingRunner:
+        closed = False
+
+        def __init__(self, agent, app_name):
+            self.app_name = app_name
+            self.session_service = SimpleNamespace(
+                create_session=self._create_session
+            )
+
+        async def _create_session(self, **kwargs):
+            return None
+
+        async def run_async(self, **kwargs):
+            raise RuntimeError("Auth failed for key AIzaSySecretKey1234567890abcdef")
+            yield  # pragma: no cover
+
+        async def close(self):
+            _FailingRunner.closed = True
+
+    with patch("google.adk.runners.InMemoryRunner", _FailingRunner):
+        resp = client.post(
+            "/api/triage/stream",
+            json={"issue_number": 16010, "mode": "live"},
+        )
+    events = _parse_sse(resp.text)
+    err = next(p for n, p in events if n == "error")
+    assert "AIzaSySecretKey" not in err["message"]
+    assert "[REDACTED]" in err["message"]
+    assert _FailingRunner.closed is True
+

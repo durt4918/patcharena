@@ -65,6 +65,19 @@ function createInitialBranches(): Record<BranchName, BranchState> {
   };
 }
 
+function settleRunningBranches(
+  prev: Record<BranchName, BranchState>,
+  nextStatus: "idle" | "error",
+): Record<BranchName, BranchState> {
+  const updated = { ...prev };
+  for (const key of Object.keys(updated) as BranchName[]) {
+    if (updated[key].status === "running") {
+      updated[key] = { ...updated[key], status: nextStatus };
+    }
+  }
+  return updated;
+}
+
 function isKnownBranch(value: unknown): value is BranchName {
   return (
     value === "code_archaeologist" ||
@@ -120,8 +133,8 @@ export default function App() {
         if (!mounted) return;
         setErrorBanner(
           err instanceof Error
-            ? `${err.message}. Start FastAPI backend on port 8000.`
-            : "Unable to reach PatchArena API.",
+            ? `${err.message}. Start FastAPI backend on port 8080 (uv run uvicorn apps.api.main:app --port 8080).`
+            : "Unable to reach PatchArena API on port 8080.",
         );
       }
     })();
@@ -290,7 +303,14 @@ export default function App() {
 
     if (event === "error") {
       setErrorBanner(String(data.message ?? "Triage stream error"));
+      setBranches((prev) => settleRunningBranches(prev, "error"));
     }
+  };
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+    setBranches((prev) => settleRunningBranches(prev, "idle"));
+    setIsRunning(false);
   };
 
   const handleRun = async () => {
@@ -318,11 +338,16 @@ export default function App() {
       );
       await refreshMetrics();
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
+      if ((err as Error).name === "AbortError" || controller.signal.aborted) {
+        setBranches((prev) => settleRunningBranches(prev, "idle"));
+      } else {
         setErrorBanner(err instanceof Error ? err.message : "Stream failed");
+        setBranches((prev) => settleRunningBranches(prev, "error"));
       }
     } finally {
-      setIsRunning(false);
+      if (abortRef.current === controller) {
+        setIsRunning(false);
+      }
     }
   };
 
@@ -356,6 +381,7 @@ export default function App() {
           onToggleInjection={setSimulateInjection}
           isRunning={isRunning}
           onRun={handleRun}
+          onCancel={handleCancel}
         />
 
         <div className="main-column">

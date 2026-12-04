@@ -5,14 +5,34 @@ import type {
   StreamTriageParams,
 } from "./types";
 
-const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ||
-  "";
+export const DEFAULT_API_BASE_URL = "http://127.0.0.1:8080";
+
+const rawEnvBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+export const API_BASE = (rawEnvBase ? rawEnvBase : DEFAULT_API_BASE_URL).replace(
+  /\/$/,
+  "",
+);
+
+async function readErrorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+    if (Array.isArray(body.detail) && body.detail.length > 0) {
+      const first = body.detail[0] as { msg?: string };
+      if (first?.msg) return first.msg;
+    }
+  } catch {
+    // Ignore non-JSON error responses.
+  }
+  return fallback;
+}
 
 export async function fetchMetrics(): Promise<MetricsResponse> {
   const res = await fetch(`${API_BASE}/metrics`);
   if (!res.ok) {
-    throw new Error(`Failed to fetch /metrics (${res.status})`);
+    throw new Error(await readErrorDetail(res, `Failed to fetch /metrics (${res.status})`));
   }
   return (await res.json()) as MetricsResponse;
 }
@@ -20,7 +40,9 @@ export async function fetchMetrics(): Promise<MetricsResponse> {
 export async function fetchDemoIssues(): Promise<DemoIssue[]> {
   const res = await fetch(`${API_BASE}/api/demo/issues`);
   if (!res.ok) {
-    throw new Error(`Failed to fetch /api/demo/issues (${res.status})`);
+    throw new Error(
+      await readErrorDetail(res, `Failed to fetch /api/demo/issues (${res.status})`),
+    );
   }
   const payload = (await res.json()) as { count: number; issues: DemoIssue[] };
   return payload.issues;
@@ -39,12 +61,14 @@ export async function streamTriage(
   });
 
   if (!res.ok || !res.body) {
-    throw new Error(`Stream request failed (${res.status})`);
+    const msg = await readErrorDetail(res, `Stream request failed (${res.status})`);
+    throw new Error(msg);
   }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let receivedTerminalEvent = false;
 
   const processBlock = (rawBlock: string) => {
     const trimmed = rawBlock.trim();
@@ -59,23 +83,45 @@ export async function streamTriage(
       }
     }
     if (dataLines.length > 0) {
-      const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-      onEvent({ event: eventName, data: parsed });
+      try {
+        const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+        if (eventName === "run_complete" || eventName === "error") {
+          receivedTerminalEvent = true;
+        }
+        onEvent({ event: eventName, data: parsed });
+      } catch {
+        // Ignore truncated trailing frame on abrupt network close.
+      }
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop() ?? "";
-    for (const block of parts) {
-      processBlock(block);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() ?? "";
+      for (const block of parts) {
+        processBlock(block);
+      }
     }
-  }
 
-  if (buffer.trim()) {
-    processBlock(buffer);
+    if (buffer.trim()) {
+      processBlock(buffer);
+    }
+
+    if (!receivedTerminalEvent && !signal?.aborted) {
+      throw new Error("SSE stream disconnected before triage completed.");
+    }
+  } finally {
+    if (signal?.aborted) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancellation cleanup errors.
+      }
+    }
+    reader.releaseLock();
   }
 }

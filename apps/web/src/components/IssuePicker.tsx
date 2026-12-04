@@ -14,7 +14,11 @@ interface IssuePickerProps {
   onToggleInjection: (val: boolean) => void;
   isRunning: boolean;
   onRun: () => void;
+  onCancel: () => void;
 }
+
+const MAX_TITLE_CHARS = 300;
+const MAX_BODY_CHARS = 16_000;
 
 export function IssuePicker({
   issues,
@@ -30,6 +34,7 @@ export function IssuePicker({
   onToggleInjection,
   isRunning,
   onRun,
+  onCancel,
 }: IssuePickerProps) {
   return (
     <aside className="panel issue-panel">
@@ -87,9 +92,12 @@ export function IssuePicker({
       ) : (
         <div className="custom-form">
           <label className="field-label">
-            Issue Title
+            <span>
+              Issue Title <small>({customTitle.length}/{MAX_TITLE_CHARS})</small>
+            </span>
             <input
               type="text"
+              maxLength={MAX_TITLE_CHARS}
               value={customTitle}
               onChange={(e) => onCustomTitleChange(e.target.value)}
               placeholder="e.g., ResponseValidationError in serialize_response with exclude_unset"
@@ -97,9 +105,13 @@ export function IssuePicker({
             />
           </label>
           <label className="field-label">
-            Bug Report / Stack Trace
+            <span>
+              Bug Report / Stack Trace{" "}
+              <small>({customBody.length.toLocaleString()}/{MAX_BODY_CHARS.toLocaleString()})</small>
+            </span>
             <textarea
               rows={8}
+              maxLength={MAX_BODY_CHARS}
               value={customBody}
               onChange={(e) => onCustomBodyChange(e.target.value)}
               placeholder="Paste stack trace, symbols, or minimal reproduction..."
@@ -131,18 +143,28 @@ export function IssuePicker({
         </label>
       </div>
 
-      <button
-        type="button"
-        className="run-btn"
-        onClick={onRun}
-        disabled={
-          isRunning ||
-          (inputTab === "curated" && selectedIssueNumber === null) ||
-          (inputTab === "custom" && !customTitle.trim() && !customBody.trim())
-        }
-      >
-        {isRunning ? "Streaming Parallel Triage..." : "Run Parallel Triage"}
-      </button>
+      {isRunning ? (
+        <div className="action-row">
+          <button type="button" className="run-btn" disabled>
+            Streaming Parallel Triage...
+          </button>
+          <button type="button" className="stop-btn" onClick={onCancel}>
+            Stop
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="run-btn"
+          onClick={onRun}
+          disabled={
+            (inputTab === "curated" && selectedIssueNumber === null) ||
+            (inputTab === "custom" && !customTitle.trim() && !customBody.trim())
+          }
+        >
+          Run Parallel Triage
+        </button>
+      )}
     </aside>
   );
 }

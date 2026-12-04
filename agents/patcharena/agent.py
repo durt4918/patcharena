@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any, Callable
 
 from google.adk.agents.llm_agent import LlmAgent
@@ -124,9 +125,11 @@ sandbox_tool_circuit_breaker = make_tool_budget_callback(
     state_prefix="sandbox_tool_calls",
 )
 
+MCP_SERVER_URL = os.environ.get("MCP_SERVER_URL", "http://127.0.0.1:8000/mcp")
+
 repo_mcp_toolset = McpToolset(
     connection_params=StreamableHTTPConnectionParams(
-        url="http://127.0.0.1:8000/mcp",
+        url=MCP_SERVER_URL,
     ),
     tool_filter=[
         "retrieve_relevant_chunks",
