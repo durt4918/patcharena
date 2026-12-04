@@ -15,7 +15,12 @@ export function TopBar({
 }: TopBarProps) {
   const parallel = metrics?.v0_benchmark.summary.parallel;
   const tokenDelta = metrics?.v0_benchmark.deltas.parallel_vs_single_tokens_pct;
-  const chunks = metrics?.v1_guardrails.bm25_index_chunks ?? 555;
+  const liveChunks = metrics?.v1_guardrails.bm25_index_chunks ?? 0;
+  const replaySymbols = metrics?.v1_guardrails.replay_index_symbols ?? 555;
+  const indexLabel =
+    liveChunks > 0
+      ? `BM25+AST (${liveChunks} symbols)`
+      : `BM25+AST (${replaySymbols} symbols · Replay)`;
 
   return (
     <header className="topbar">
@@ -26,7 +31,7 @@ export function TopBar({
             PatchArena <span className="version-pill">v1.0</span>
           </div>
           <div className="brand-subtitle">
-            Parallel Multi-Agent Bug Triage · BM25+AST ({chunks} symbols) · Docker Sandbox
+            Parallel Multi-Agent Bug Triage · {indexLabel} · Docker Sandbox
           </div>
         </div>
       </div>

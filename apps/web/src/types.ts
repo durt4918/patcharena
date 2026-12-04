@@ -60,6 +60,7 @@ export interface MetricsResponse {
   };
   v1_guardrails: {
     bm25_index_chunks: number;
+    replay_index_symbols?: number;
     max_mcp_tool_calls: number;
     max_sandbox_tool_calls: number;
     max_read_file_lines: number;

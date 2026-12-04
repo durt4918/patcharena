@@ -373,6 +373,7 @@ def test_api_works_cleanly_when_target_repo_is_absent():
         metrics_resp = client.get("/metrics")
         assert metrics_resp.status_code == 200
         assert metrics_resp.json()["v1_guardrails"]["bm25_index_chunks"] == 0
+        assert metrics_resp.json()["v1_guardrails"]["replay_index_symbols"] == 555
 
         issues_resp = client.get("/api/demo/issues")
         assert issues_resp.status_code == 200

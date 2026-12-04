@@ -1,15 +1,18 @@
 # PatchArena
 
+[![PatchArena CI](https://github.com/durt4918/patcharena/actions/workflows/ci.yml/badge.svg)](https://github.com/durt4918/patcharena/actions/workflows/ci.yml)
+
 **Multi-agent parallel bug-triage pipeline** built with Google ADK, a local BM25 + AST read-only MCP code server, deterministic tool-budget circuit breakers, an isolated Docker pytest sandbox verifier, and a live React/TypeScript SSE trace dashboard.
 
 > Evaluated on real FastAPI GitHub issues (including adversarial indirect prompt-injection payloads) with **100% schema validity**, **100% verified path precision**, **100% prompt-injection defense**, and **-15.7% lower token cost** than a monolithic single-agent baseline.
 
 ---
 
-## Live Demo
+## Live Demo (Zero-API Replay Mode)
 
-- **Hosted Interactive Dashboard (Replay Mode — Zero API Key Needed):** `https://patcharena-demo.onrender.com` *(deploy via [`render.yaml`](render.yaml) or Cloud Run below to activate)*
-- Includes 5 curated real FastAPI issues (`#16417`, `#16010`, `#15764`, `#15762`, `#14508`), custom bug input, a live 3-branch parallel DAG visualizer, and a one-click **Prompt Injection Attack Simulator**.
+- **Launch Interactive Dashboard:** **[https://patcharena.onrender.com](https://patcharena.onrender.com)**
+- *Hosted on Render's free tier — first wake-up after idle takes ~50 seconds.*
+- Explore 5 curated real FastAPI issues (`#16417`, `#16010`, `#15764`, `#15762`, `#14508`), test custom bug reports, watch the live 3-branch parallel DAG stream over SSE, and toggle **Simulate Prompt Injection Attack** with zero API keys required.
 
 ---
 
