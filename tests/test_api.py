@@ -1,11 +1,21 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agents.patcharena.agent import TriagePlan
-from apps.api.main import MAX_BODY_CHARS, MAX_REQUEST_BODY_BYTES, _stream_replay, TriageStreamRequest, app
+from apps.api.main import (
+    MAX_BODY_CHARS,
+    MAX_REQUEST_BODY_BYTES,
+    TriageStreamRequest,
+    _stream_replay,
+    app,
+    mount_frontend_dist,
+)
+from packages.mcp_repo_server.server import BM25ASTIndex
 
 client = TestClient(app)
 
@@ -347,4 +357,74 @@ def test_sse_client_disconnect_and_error_redaction():
     assert "AIzaSySecretKey" not in err["message"]
     assert "[REDACTED]" in err["message"]
     assert _FailingRunner.closed is True
+
+
+def test_api_works_cleanly_when_target_repo_is_absent():
+    """Simulates a fresh Render/Cloud Run/CI container without `.repos/fastapi`."""
+    empty_index = BM25ASTIndex([], [])
+    with (
+        patch("apps.api.main.get_symbol_index", return_value=empty_index),
+        patch("apps.api.main.retrieve_relevant_chunks", return_value=[]),
+    ):
+        health_resp = client.get("/health")
+        assert health_resp.status_code == 200
+        assert health_resp.json()["bm25_index_chunks"] == 0
+
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 200
+        assert metrics_resp.json()["v1_guardrails"]["bm25_index_chunks"] == 0
+
+        issues_resp = client.get("/api/demo/issues")
+        assert issues_resp.status_code == 200
+        assert issues_resp.json()["count"] == 5
+
+        custom_resp = client.post(
+            "/api/triage/stream",
+            json={
+                "title": "Custom issue without local repo checkout",
+                "body": "Stack trace in routing",
+                "mode": "replay",
+                "fast_replay": True,
+            },
+        )
+        assert custom_resp.status_code == 200
+        events = _parse_sse(custom_resp.text)
+        final_payload = next(p for n, p in events if n == "final_plan")
+        plan = TriagePlan.model_validate(final_payload["plan"])
+        assert plan.suspected_files == ["fastapi/routing.py"]
+
+
+def test_mount_frontend_dist_serves_spa_without_shadowing_api(tmp_path: Path):
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><html><body>PatchArena SPA</body></html>", encoding="utf-8")
+    (assets / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    test_app = FastAPI()
+
+    @test_app.get("/health")
+    def _h():
+        return {"status": "ok"}
+
+    @test_app.get("/api/demo/issues")
+    def _i():
+        return {"count": 5}
+
+    assert mount_frontend_dist(test_app, dist) is True
+    spa_client = TestClient(test_app)
+
+    root_resp = spa_client.get("/")
+    assert root_resp.status_code == 200
+    assert "PatchArena SPA" in root_resp.text
+
+    asset_resp = spa_client.get("/assets/app.js")
+    assert asset_resp.status_code == 200
+    assert "console.log('ok');" in asset_resp.text
+
+    # API routes remain untouched and unshadowed.
+    assert spa_client.get("/health").json() == {"status": "ok"}
+    assert spa_client.get("/api/demo/issues").json() == {"count": 5}
+    assert spa_client.get("/api/does-not-exist").status_code == 404
+
 

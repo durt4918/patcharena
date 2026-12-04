@@ -5,13 +5,12 @@ import type {
   StreamTriageParams,
 } from "./types";
 
-export const DEFAULT_API_BASE_URL = "http://127.0.0.1:8080";
+export const DEFAULT_DEV_API_BASE_URL = "http://127.0.0.1:8080";
 
 const rawEnvBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
-export const API_BASE = (rawEnvBase ? rawEnvBase : DEFAULT_API_BASE_URL).replace(
-  /\/$/,
-  "",
-);
+// In production builds (single-container FastAPI + SPA), default to same-origin relative URLs ("").
+// In local Vite dev (`npm run dev`), relative URLs route cleanly through vite.config.ts proxy -> 127.0.0.1:8080.
+export const API_BASE = rawEnvBase ? rawEnvBase.replace(/\/$/, "") : "";
 
 async function readErrorDetail(res: Response, fallback: string): Promise<string> {
   try {

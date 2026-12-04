@@ -1,7 +1,7 @@
 [project]
 name = "patcharena"
 version = "0.1.0"
-description = "Add your description here"
+description = "Multi-agent parallel bug-triage pipeline with BM25+AST MCP retrieval, circuit-breaker budgets, and Docker sandbox verification."
 authors = [
     { name = "Long Pham", email = "saltdurt@gmail.com" }
 ]
@@ -17,13 +17,8 @@ dependencies = [
     "uvicorn>=0.55.0",
 ]
 
-[project.scripts]
-patcharena = "patcharena:main"
-
-[build-system]
-requires = ["uv_build>=0.13.12,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-

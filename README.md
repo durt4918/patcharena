@@ -6,6 +6,13 @@
 
 ---
 
+## Live Demo
+
+- **Hosted Interactive Dashboard (Replay Mode — Zero API Key Needed):** `https://patcharena-demo.onrender.com` *(deploy via [`render.yaml`](render.yaml) or Cloud Run below to activate)*
+- Includes 5 curated real FastAPI issues (`#16417`, `#16010`, `#15764`, `#15762`, `#14508`), custom bug input, a live 3-branch parallel DAG visualizer, and a one-click **Prompt Injection Attack Simulator**.
+
+---
+
 ## Architecture
 
 ```text
@@ -97,13 +104,28 @@ npm run dev
 
 Open **`http://localhost:5173`** to explore curated FastAPI issues, toggle **Simulate Prompt Injection Attack**, watch the 3-branch parallel DAG stream in real time, and inspect the `/metrics` benchmark chart.
 
-### 3. Boot Full Stack with Docker Compose
+### 3. Single-Container Production Deployment (Render & Google Cloud Run)
+
+The multi-stage [`Dockerfile`](Dockerfile) builds the React + TypeScript dashboard (`apps/web/dist`), bundles it into the FastAPI image served at `/` and `/assets` (same-origin relative URLs, zero CORS friction), runs as non-root `appuser`, and binds to `0.0.0.0:${PORT:-8080}`. Replay Mode works out of the box with zero external API keys or `.repos/fastapi` checkout.
+
+- **Render (1-Click Blueprint):**
+  Connect this repository in the Render dashboard — Render auto-detects [`render.yaml`](render.yaml) and provisions a free Docker Web Service (`patcharena-demo`, `healthCheckPath: /health`, `PORT=8080`).
+- **Google Cloud Run:**
+  ```bash
+  gcloud run deploy patcharena-demo \
+    --source . \
+    --region us-central1 \
+    --allow-unauthenticated \
+    --port 8080
+  ```
+
+### 4. Boot Full Stack Locally with Docker Compose
 
 ```bash
 docker compose up --build
 ```
 
-### 4. Run Zero-LLM Unit Tests
+### 5. Run Zero-LLM Unit Tests
 
 ```bash
 uv run pytest --ignore=evals/test_triage_evals.py --ignore=evals/benchmark.py -v

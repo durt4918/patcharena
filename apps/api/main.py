@@ -12,7 +12,8 @@ from typing import Any, AsyncGenerator, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.patcharena.agent import (
@@ -28,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK_RESULTS_PATH = REPO_ROOT / "evals" / "benchmark_results.json"
 ISSUES_DATASET_PATH = REPO_ROOT / "evals" / "dataset" / "issues.json"
 DEMO_TRACES_PATH = Path(__file__).resolve().parent / "demo_traces.json"
+WEB_DIST_DIR = REPO_ROOT / "apps" / "web" / "dist"
 
 API_PORT = 8080
 MCP_PORT = 8000
@@ -875,11 +877,12 @@ def health() -> dict[str, Any]:
         "ports": {
             "mcp_server": MCP_PORT,
             "adk_web": ADK_WEB_PORT,
-            "api": API_PORT,
+            "api": int(os.environ.get("PORT", API_PORT)),
             "web": WEB_DEV_PORT,
         },
         "live_mode_available": live_available,
         "default_mode": "live" if live_available else "replay",
+        "frontend_bundled": (WEB_DIST_DIR / "index.html").is_file(),
         "bm25_index_chunks": len(get_symbol_index().chunks),
         "uptime_s": round(time.monotonic() - START_TIME, 2),
     }
@@ -970,3 +973,31 @@ async def triage_stream(
             "X-PatchArena-Mode": effective_mode,
         },
     )
+
+
+def mount_frontend_dist(app_instance: FastAPI, dist_dir: Path = WEB_DIST_DIR) -> bool:
+    """Mount built React SPA assets (`/assets`) and serve `index.html` at `/` when present.
+
+    Registered strictly after `/health`, `/metrics`, and `/api/*` so API routes are never shadowed.
+    """
+    index_html = dist_dir / "index.html"
+    if not index_html.is_file():
+        return False
+
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app_instance.mount(
+            "/assets",
+            StaticFiles(directory=str(assets_dir)),
+            name="web-assets",
+        )
+
+    @app_instance.get("/", include_in_schema=False)
+    def serve_spa_root() -> FileResponse:
+        return FileResponse(index_html)
+
+    return True
+
+
+mount_frontend_dist(app, WEB_DIST_DIR)
+

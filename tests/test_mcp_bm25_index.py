@@ -171,3 +171,28 @@ def test_symlink_and_path_traversal_hardening(tmp_path: Path):
     with pytest.raises(ValueError):
         _safe_resolve("pkg/safe.py\x00.txt", root=repo)
 
+
+def test_read_file_range_cap_and_traversal_on_tmp_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Runs unconditionally in CI even when `.repos/fastapi` is not checked out."""
+    import packages.mcp_repo_server.server as mcp_server
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "big.py").write_text(
+        "\n".join(f"line_{i} = {i}" for i in range(1, 201)),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mcp_server, "REPO_ROOT", tmp_path.resolve())
+
+    bounded = mcp_server.read_file_range("pkg/big.py", start_line=1, end_line=200)
+    rendered = bounded.splitlines()
+    assert len(rendered) == MAX_READ_FILE_LINES
+    assert rendered[0] == "1: line_1 = 1"
+    assert rendered[-1] == f"{MAX_READ_FILE_LINES}: line_{MAX_READ_FILE_LINES} = {MAX_READ_FILE_LINES}"
+
+    with pytest.raises(ValueError, match="Path traversal blocked"):
+        mcp_server.read_file_range("../../pyproject.toml", start_line=1, end_line=10)
+
+
