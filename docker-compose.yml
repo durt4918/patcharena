@@ -1,0 +1,44 @@
+services:
+  mcp-repo-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["uv", "run", "python", "packages/mcp_repo_server/server.py"]
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./.repos:/app/.repos:ro
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["uv", "run", "uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    environment:
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+    volumes:
+      - ./.repos:/app/.repos:ro
+    depends_on:
+      - mcp-repo-server
+    restart: unless-stopped
+
+  web:
+    image: node:22-alpine
+    working_dir: /app/apps/web
+    command: ["sh", "-c", "npm install && npm run dev -- --host 0.0.0.0 --port 5173"]
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8001
+    volumes:
+      - ./apps/web:/app/apps/web
+      - web_node_modules:/app/apps/web/node_modules
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  web_node_modules:

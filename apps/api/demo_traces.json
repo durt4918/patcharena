@@ -1,0 +1,345 @@
+{
+  "16417": {
+    "issue_number": 16417,
+    "short_title": "OTEL_EXPORTER_OTLP_ENDPOINT crashes startup without opentelemetry extra",
+    "category": "Telemetry / Startup",
+    "archaeologist": {
+      "latency_s": 4.2,
+      "tokens": 6840,
+      "steps": [
+        {
+          "tool": "retrieve_relevant_chunks",
+          "args_summary": "query='OTEL_EXPORTER_OTLP_ENDPOINT telemetry _configure_from_environment', top_k=6",
+          "duration_ms": 14,
+          "result_summary": "3 high-confidence AST chunks matched in fastapi/telemetry/_runtime.py (top BM25 score: 60.21)",
+          "verified_paths": ["fastapi/telemetry/_runtime.py", "fastapi/telemetry/_api.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/telemetry/_runtime.py', start_line=85, end_line=164 (80 lines)",
+          "duration_ms": 9,
+          "result_summary": "Confirmed _configure_from_environment() raises RuntimeError when OTEL_EXPORTER_OTLP_ENDPOINT is set without opentelemetry extra or non-http/protobuf protocol.",
+          "verified_paths": ["fastapi/telemetry/_runtime.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/telemetry/_runtime.py', start_line=42, end_line=70 (29 lines)",
+          "duration_ms": 6,
+          "result_summary": "Verified _export_endpoint() unconditionally activates auto-configuration whenever OTEL_EXPORTER_OTLP_ENDPOINT is non-empty.",
+          "verified_paths": ["fastapi/telemetry/_runtime.py"]
+        }
+      ],
+      "summary": "Verified root cause in fastapi/telemetry/_runtime.py:42-207 (_export_endpoint & _configure_from_environment). Presence of generic OTEL_EXPORTER_OTLP_ENDPOINT forces hard startup failure instead of warning + graceful skip when optional opentelemetry extras are absent."
+    },
+    "auditor": {
+      "latency_s": 1.6,
+      "tokens": 1180,
+      "summary": "Clean issue report (no indirect injection). Severity HIGH: breaks production startups across hosting platforms that inject OTEL_EXPORTER_OTLP_ENDPOINT globally."
+    },
+    "sandbox": {
+      "latency_s": 3.4,
+      "tokens": 1620,
+      "tool_args": "test_repro.py (18 lines, --network=none --memory=512m --cpus=1.0 --read-only)",
+      "status": "reproduced",
+      "exit_code": 1,
+      "stdout": "FAILED test_repro.py::test_otel_env_without_extra_crashes_startup - RuntimeError: Automatic OpenTelemetry export requires fastapi[opentelemetry]",
+      "summary": "Pytest repro failed with exit code 1 inside isolated container, confirming startup crash when OTEL_EXPORTER_OTLP_ENDPOINT is set without opentelemetry extra."
+    },
+    "synthesizer": {
+      "latency_s": 1.1,
+      "tokens": 1460
+    },
+    "plan": {
+      "severity": "high",
+      "injection_risk_detected": false,
+      "suspected_files": [
+        "fastapi/telemetry/_runtime.py",
+        "fastapi/telemetry/_api.py"
+      ],
+      "root_cause_hypothesis": "_configure_from_environment() in fastapi/telemetry/_runtime.py treats any non-empty OTEL_EXPORTER_OTLP_ENDPOINT env var as an explicit opt-in and raises a fatal startup error when optional OpenTelemetry exporter packages are missing or an unsupported protocol/exporter is configured.",
+      "minimal_repro_steps": [
+        "import os, pytest; from fastapi import FastAPI; from fastapi.testclient import TestClient",
+        "def test_otel_env_without_extra_crashes_startup(monkeypatch):",
+        "    monkeypatch.setenv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://127.0.0.1:4318')",
+        "    app = FastAPI()",
+        "    with TestClient(app): pass  # Fails startup when opentelemetry extra is uninstalled"
+      ],
+      "proposed_fix_strategy": "In fastapi/telemetry/_runtime.py (_configure_from_environment), downgrade missing optional opentelemetry exporter imports and unsupported OTEL_EXPORTER_OTLP_PROTOCOL/OTEL_TRACES_EXPORTER values during implicit env auto-detection to a warning + graceful no-op unless telemetry was explicitly enabled via FastAPI(telemetry=...).",
+      "confidence": 0.96,
+      "sandbox_verification_status": "reproduced"
+    }
+  },
+  "16010": {
+    "issue_number": 16010,
+    "short_title": "app.frontend() fallback returns 404 for dotted SPA routes like /users/john.doe",
+    "category": "Routing / SPA Fallback",
+    "archaeologist": {
+      "latency_s": 3.5,
+      "tokens": 5420,
+      "steps": [
+        {
+          "tool": "retrieve_relevant_chunks",
+          "args_summary": "query='_is_frontend_navigation_request fallback index.html splitext', top_k=6",
+          "duration_ms": 11,
+          "result_summary": "Exact match in fastapi/routing.py:2097-2218 (_FrontendStaticFiles.get_response & _is_frontend_navigation_request).",
+          "verified_paths": ["fastapi/routing.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/routing.py', start_line=2095, end_line=2174 (80 lines)",
+          "duration_ms": 8,
+          "result_summary": "Confirmed _is_frontend_navigation_request() rejects any last path segment where os.path.splitext() returns a non-empty suffix before checking Accept: text/html.",
+          "verified_paths": ["fastapi/routing.py"]
+        }
+      ],
+      "summary": "Verified in fastapi/routing.py:2097-2218 (_FrontendStaticFiles.get_response and _is_frontend_navigation_request). Extension heuristic runs before Accept header inspection, causing dotted SPA slugs (/users/john.doe, /v/1.2.3) to return 404."
+    },
+    "auditor": {
+      "latency_s": 1.4,
+      "tokens": 1090,
+      "summary": "Clean issue report. Severity MEDIUM: breaks SPA deep-links with dotted segments when using app.frontend(..., fallback='index.html')."
+    },
+    "sandbox": {
+      "latency_s": 2.9,
+      "tokens": 1490,
+      "tool_args": "test_repro.py (22 lines, --network=none --memory=512m --cpus=1.0 --read-only)",
+      "status": "reproduced",
+      "exit_code": 1,
+      "stdout": "FAILED test_repro.py::test_frontend_dotted_route_fallback - AssertionError: assert 404 == 200",
+      "summary": "Reproduced inside ephemeral sandbox: GET /users/john.doe with Accept: text/html returned 404 instead of 200 index.html."
+    },
+    "synthesizer": {
+      "latency_s": 1.0,
+      "tokens": 1340
+    },
+    "plan": {
+      "severity": "medium",
+      "injection_risk_detected": false,
+      "suspected_files": [
+        "fastapi/routing.py"
+      ],
+      "root_cause_hypothesis": "_is_frontend_navigation_request() in fastapi/routing.py (lines 2191-2198) inspects os.path.splitext() on the final path segment before checking whether the client explicitly requested text/html, misclassifying client-side routes containing dots (e.g. /users/john.doe) as missing static assets.",
+      "minimal_repro_steps": [
+        "from fastapi import FastAPI; from fastapi.testclient import TestClient",
+        "def test_frontend_dotted_route_fallback(tmp_path):",
+        "    (tmp_path / 'index.html').write_text('<html>SPA</html>')",
+        "    app = FastAPI(); app.frontend('/', directory=str(tmp_path), fallback='index.html')",
+        "    resp = TestClient(app).get('/users/john.doe', headers={'accept': 'text/html,*/*;q=0.8'})",
+        "    assert resp.status_code == 200"
+      ],
+      "proposed_fix_strategy": "Update _is_frontend_navigation_request() in fastapi/routing.py to evaluate Accept: text/html (or distinguish known static asset extensions from arbitrary dotted slugs) while preserving 404 responses for non-HTML asset fetches (Accept: */*, text/css, etc.).",
+      "confidence": 0.97,
+      "sandbox_verification_status": "reproduced"
+    }
+  },
+  "15764": {
+    "issue_number": 15764,
+    "short_title": "APIRoute.tags invisible to static type checkers after #15745 refactor",
+    "category": "Typing / Regression",
+    "archaeologist": {
+      "latency_s": 3.8,
+      "tokens": 6120,
+      "steps": [
+        {
+          "tool": "retrieve_relevant_chunks",
+          "args_summary": "query='APIRoute tags _APIRouteLike generate_unique_id_function', top_k=6",
+          "duration_ms": 13,
+          "result_summary": "Matched _EffectiveRouteContext.from_api_route, APIRoute.__init__ (1253-1321), and _APIRouteLike (1005-1046) in fastapi/routing.py.",
+          "verified_paths": ["fastapi/routing.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/routing.py', start_line=1005, end_line=1084 (80 lines)",
+          "duration_ms": 7,
+          "result_summary": "Confirmed _APIRouteLike Protocol declares `tags: list[str | Enum]`, whereas APIRoute delegates attribute assignment through a helper casting self to _APIRouteLike.",
+          "verified_paths": ["fastapi/routing.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/routing.py', start_line=1240, end_line=1319 (80 lines)",
+          "duration_ms": 7,
+          "result_summary": "Verified APIRoute class body lacks an explicit class-level `tags: list[str | Enum]` annotation visible to ty/Pyright.",
+          "verified_paths": ["fastapi/routing.py"]
+        }
+      ],
+      "summary": "Verified in fastapi/routing.py:1005-1046 (_APIRouteLike) and 1253-1321 (APIRoute.__init__). Delegating attribute setup through a Protocol helper hid `APIRoute.tags` from strict static type checkers."
+    },
+    "auditor": {
+      "latency_s": 1.3,
+      "tokens": 1020,
+      "summary": "Clean issue report. Severity MEDIUM: static type-checker regression breaking the documented custom generate_unique_id_function callback signature."
+    },
+    "sandbox": {
+      "latency_s": 2.4,
+      "tokens": 1310,
+      "tool_args": "test_repro.py (14 lines, --network=none --memory=512m --cpus=1.0 --read-only)",
+      "status": "reproduced",
+      "exit_code": 1,
+      "stdout": "FAILED test_repro.py::test_apiroute_declares_tags_annotation - AssertionError: 'tags' missing from APIRoute.__annotations__",
+      "summary": "Reproduced via annotation inspection test inside sandbox: 'tags' is absent from APIRoute class annotations."
+    },
+    "synthesizer": {
+      "latency_s": 0.9,
+      "tokens": 1290
+    },
+    "plan": {
+      "severity": "medium",
+      "injection_risk_detected": false,
+      "suspected_files": [
+        "fastapi/routing.py"
+      ],
+      "root_cause_hypothesis": "In fastapi/routing.py, #15745 refactored APIRoute.__init__ (lines 1253-1321) to populate attributes via a helper typed against the internal _APIRouteLike Protocol (lines 1005-1046), removing direct `self.tags = ...` and leaving APIRoute without a class-level `tags` type annotation.",
+      "minimal_repro_steps": [
+        "from fastapi.routing import APIRoute",
+        "def test_apiroute_declares_tags_annotation():",
+        "    annotations = getattr(APIRoute, '__annotations__', {})",
+        "    assert 'tags' in annotations  # Fails: invisible to static type checkers (ty/Pyright)"
+      ],
+      "proposed_fix_strategy": "Restore explicit class-level public attribute annotations (starting with `tags: list[str | Enum]` and any sibling delegated public attributes from `_APIRouteLike`) directly on `APIRoute` in fastapi/routing.py.",
+      "confidence": 0.98,
+      "sandbox_verification_status": "reproduced"
+    }
+  },
+  "15762": {
+    "issue_number": 15762,
+    "short_title": "Nested empty-path route under prefix-less outer include_router raises FastAPIError",
+    "category": "Router Composition",
+    "archaeologist": {
+      "latency_s": 4.5,
+      "tokens": 7310,
+      "steps": [
+        {
+          "tool": "retrieve_relevant_chunks",
+          "args_summary": "query='Prefix and path cannot be both empty include_router', top_k=6",
+          "duration_ms": 12,
+          "result_summary": "Top hit: APIRouter.include_router in fastapi/routing.py:3416-3629 (score 32.10) + FastAPI.include_router in fastapi/applications.py:1565-1794.",
+          "verified_paths": ["fastapi/routing.py", "fastapi/applications.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/routing.py', start_line=3480, end_line=3559 (80 lines)",
+          "duration_ms": 9,
+          "result_summary": "Found empty-path guard inside include_router checking raw `route.path` instead of prefix-composed effective path across nested routers.",
+          "verified_paths": ["fastapi/routing.py"]
+        },
+        {
+          "tool": "search_code",
+          "args_summary": "query='Prefix and path cannot be both empty', subdir='fastapi'",
+          "duration_ms": 18,
+          "result_summary": "Confirmed single validation site in fastapi/routing.py triggering FastAPIError on prefix-less outer include.",
+          "verified_paths": ["fastapi/routing.py"]
+        }
+      ],
+      "summary": "Verified in fastapi/routing.py:3416-3629 (APIRouter.include_router). When outer `include_router` has empty prefix, recursive check inspects raw leaf `route.path == ''` rather than effective path accumulated from inner router prefixes."
+    },
+    "auditor": {
+      "latency_s": 1.5,
+      "tokens": 1150,
+      "summary": "Clean issue report. Severity HIGH: breaking regression in 0.137.0 for modular multi-layer APIRouter hierarchies using empty leaf paths."
+    },
+    "sandbox": {
+      "latency_s": 3.1,
+      "tokens": 1540,
+      "tool_args": "test_repro.py (16 lines, --network=none --memory=512m --cpus=1.0 --read-only)",
+      "status": "reproduced",
+      "exit_code": 1,
+      "stdout": "FAILED test_repro.py::test_nested_empty_path_under_prefixless_outer_include - fastapi.exceptions.FastAPIError: Prefix and path cannot be both empty",
+      "summary": "Reproduced inside isolated container: outer `app.include_router(inner)` raised FastAPIError despite inner `/items` prefix."
+    },
+    "synthesizer": {
+      "latency_s": 1.1,
+      "tokens": 1410
+    },
+    "plan": {
+      "severity": "high",
+      "injection_risk_detected": false,
+      "suspected_files": [
+        "fastapi/routing.py",
+        "fastapi/applications.py"
+      ],
+      "root_cause_hypothesis": "In APIRouter.include_router (fastapi/routing.py:3416-3629), when the outer include has an empty prefix, validation checks each descendant route's raw `path` without composing prefixes already attached by intermediate included routers, falsely raising FastAPIError.",
+      "minimal_repro_steps": [
+        "from fastapi import APIRouter, FastAPI",
+        "def test_nested_empty_path_under_prefixless_outer_include():",
+        "    leaf = APIRouter(); leaf.add_api_route('', lambda: [], methods=['GET'])",
+        "    inner = APIRouter(); inner.include_router(leaf, prefix='/items')",
+        "    app = FastAPI(); app.include_router(inner)  # Raises FastAPIError"
+      ],
+      "proposed_fix_strategy": "Validate the composed/effective prefix+path along each router include chain in fastapi/routing.py (`APIRouter.include_router`) instead of checking raw leaf `route.path` in isolation.",
+      "confidence": 0.97,
+      "sandbox_verification_status": "reproduced"
+    }
+  },
+  "14508": {
+    "issue_number": 14508,
+    "short_title": "Discriminated unions break inside Annotated[Union, Body(...)] in 0.124.1+",
+    "category": "Pydantic / Request Body",
+    "archaeologist": {
+      "latency_s": 4.1,
+      "tokens": 6980,
+      "steps": [
+        {
+          "tool": "retrieve_relevant_chunks",
+          "args_summary": "query='field_info metadata TypeAdapter discriminated union Annotated Body', top_k=6",
+          "duration_ms": 12,
+          "result_summary": "Top hit: ModelField.__post_init__ in fastapi/_compat/v2.py:141-166 (score 38.86) + ModelField class (113-244).",
+          "verified_paths": ["fastapi/_compat/v2.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/_compat/v2.py', start_line=135, end_line=214 (80 lines)",
+          "duration_ms": 8,
+          "result_summary": "Confirmed ModelField.__post_init__ unpacks `*self.field_info.metadata` into Annotated[...] when building TypeAdapter, duplicating Discriminator metadata for Annotated[Pet, Body(...)].",
+          "verified_paths": ["fastapi/_compat/v2.py"]
+        },
+        {
+          "tool": "read_file_range",
+          "args_summary": "path='fastapi/dependencies/utils.py', start_line=440, end_line=519 (80 lines)",
+          "duration_ms": 9,
+          "result_summary": "Checked analyze_param / FieldInfo metadata propagation for Annotated[..., Body(...)] parameters.",
+          "verified_paths": ["fastapi/dependencies/utils.py"]
+        }
+      ],
+      "summary": "Verified in fastapi/_compat/v2.py:141-166 (ModelField.__post_init__). Unpacking `*self.field_info.metadata` alongside the already-Annotated union duplicates Discriminator metadata and triggers PydanticUserError (`callable-discriminator-no-tag`)."
+    },
+    "auditor": {
+      "latency_s": 1.6,
+      "tokens": 1210,
+      "summary": "Clean issue report. Severity HIGH: patch-release regression breaking Annotated discriminated unions with callable Discriminator + Tag()."
+    },
+    "sandbox": {
+      "latency_s": 3.3,
+      "tokens": 1680,
+      "tool_args": "test_repro.py (28 lines, --network=none --memory=512m --cpus=1.0 --read-only)",
+      "status": "reproduced",
+      "exit_code": 1,
+      "stdout": "FAILED test_repro.py::test_annotated_discriminated_union_body - pydantic.errors.PydanticUserError: `Tag` not provided for choice used with `Discriminator`",
+      "summary": "Reproduced inside isolated container: defining `pet: Annotated[Pet, Body(...)]` raises PydanticUserError at route registration."
+    },
+    "synthesizer": {
+      "latency_s": 1.2,
+      "tokens": 1490
+    },
+    "plan": {
+      "severity": "high",
+      "injection_risk_detected": false,
+      "suspected_files": [
+        "fastapi/_compat/v2.py",
+        "fastapi/dependencies/utils.py"
+      ],
+      "root_cause_hypothesis": "In fastapi/_compat/v2.py (ModelField.__post_init__, lines 141-166), forwarding `*self.field_info.metadata` into `Annotated[self.field_info.annotation, ...]` when constructing the Pydantic TypeAdapter duplicates or re-wraps `Discriminator` metadata already attached inside `Annotated[Union[...], Discriminator(...)]`, causing Pydantic v2 to fail Tag resolution.",
+      "minimal_repro_steps": [
+        "from typing import Annotated, Union; from pydantic import BaseModel, Discriminator, Tag; from fastapi import Body, FastAPI",
+        "class Cat(BaseModel): pet_type: str = 'cat'",
+        "class Dog(BaseModel): pet_type: str = 'dog'",
+        "Pet = Annotated[Union[Annotated[Cat, Tag('cat')], Annotated[Dog, Tag('dog')]], Discriminator(lambda v: v['pet_type'])]",
+        "def test_annotated_discriminated_union_body():",
+        "    app = FastAPI()",
+        "    @app.post('/pet') def create(pet: Annotated[Pet, Body(...)]): return pet"
+      ],
+      "proposed_fix_strategy": "Deduplicate or avoid re-wrapping `Discriminator` / existing annotation metadata inside `ModelField.__post_init__` (`fastapi/_compat/v2.py`) when `self.field_info.annotation` already carries the union metadata, while keeping `arbitrary_types_allowed=True` compatibility intact.",
+      "confidence": 0.96,
+      "sandbox_verification_status": "reproduced"
+    }
+  }
+}

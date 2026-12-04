@@ -7,12 +7,14 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.165.1",
     "google-adk[mcp]>=2.0.0",
     "google-genai>=3.7.0",
     "httpx>=0.29.0",
     "mcp[cli]>=2.3.0",
     "pydantic>=2.14.4",
     "pytest>=9.2.0",
+    "uvicorn>=0.55.0",
 ]
 
 [project.scripts]
