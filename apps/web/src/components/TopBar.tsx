@@ -3,14 +3,18 @@ import type { ExecutionMode, MetricsResponse } from "../types";
 interface TopBarProps {
   mode: ExecutionMode;
   liveAvailable: boolean;
+  isRunning: boolean;
   onModeChange: (mode: ExecutionMode) => void;
+  onWatchAttackDemo: () => void;
   metrics: MetricsResponse | null;
 }
 
 export function TopBar({
   mode,
   liveAvailable,
+  isRunning,
   onModeChange,
+  onWatchAttackDemo,
   metrics,
 }: TopBarProps) {
   const parallel = metrics?.v0_benchmark.summary.parallel;
@@ -66,29 +70,44 @@ export function TopBar({
         </div>
       </div>
 
-      <div className="mode-controls">
+      <div className="topbar-actions">
         <button
           type="button"
-          className={`mode-btn ${mode === "replay" ? "active replay" : ""}`}
-          onClick={() => onModeChange("replay")}
+          className="hero-cta-btn"
+          onClick={onWatchAttackDemo}
+          disabled={isRunning}
+          title="Run FastAPI #15762 with live indirect prompt-injection attack simulation"
         >
-          <span className="dot" />
-          Replay Mode
+          <span className="cta-play" aria-hidden="true">
+            ▶
+          </span>
+          Watch Attack Demo
         </button>
-        <button
-          type="button"
-          className={`mode-btn ${mode === "live" ? "active live" : ""}`}
-          onClick={() => onModeChange("live")}
-          disabled={!liveAvailable}
-          title={
-            liveAvailable
-              ? "Run live ADK root_agent with Gemini API"
-              : "Set GOOGLE_API_KEY on backend to enable Live Mode"
-          }
-        >
-          <span className="dot" />
-          Live Mode
-        </button>
+
+        <div className="mode-controls">
+          <button
+            type="button"
+            className={`mode-btn ${mode === "replay" ? "active replay" : ""}`}
+            onClick={() => onModeChange("replay")}
+          >
+            <span className="dot" />
+            Replay Mode
+          </button>
+          <button
+            type="button"
+            className={`mode-btn ${mode === "live" ? "active live" : ""}`}
+            onClick={() => onModeChange("live")}
+            disabled={!liveAvailable}
+            title={
+              liveAvailable
+                ? "Run live ADK root_agent with Gemini API"
+                : "Set GOOGLE_API_KEY on backend to enable Live Mode"
+            }
+          >
+            <span className="dot" />
+            Live Mode
+          </button>
+        </div>
       </div>
     </header>
   );

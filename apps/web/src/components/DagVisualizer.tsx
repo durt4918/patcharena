@@ -1,10 +1,12 @@
-import { useState } from "react";
-import type { BranchName, BranchState } from "../types";
+import { useState, type RefObject } from "react";
+import { useSpotlight } from "../hooks/useSpotlight";
+import type { BranchName, BranchState, BranchStatus } from "../types";
 
 interface DagVisualizerProps {
   branches: Record<BranchName, BranchState>;
   isRunning: boolean;
   activeTitle: string;
+  sectionRef?: RefObject<HTMLElement | null>;
 }
 
 const PARALLEL_ORDER: BranchName[] = [
@@ -13,22 +15,99 @@ const PARALLEL_ORDER: BranchName[] = [
   "repro_sandbox_verifier",
 ];
 
-function StatusBadge({ status }: { status: BranchState["status"] }) {
-  const labels: Record<BranchState["status"], string> = {
+const FAN_OUT_PATHS: Record<BranchName, string> = {
+  code_archaeologist: "M 300 0 C 300 22, 100 18, 100 44",
+  security_and_repro_auditor: "M 300 0 L 300 44",
+  repro_sandbox_verifier: "M 300 0 C 300 22, 500 18, 500 44",
+  triage_synthesizer: "",
+};
+
+const FAN_IN_PATHS: Record<BranchName, string> = {
+  code_archaeologist: "M 100 0 C 100 26, 300 20, 300 44",
+  security_and_repro_auditor: "M 300 0 L 300 44",
+  repro_sandbox_verifier: "M 500 0 C 500 26, 300 20, 300 44",
+  triage_synthesizer: "",
+};
+
+function ShieldLockIcon() {
+  return (
+    <svg
+      className="shield-icon"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 1.5L2.75 3.6v3.75c0 3.35 2.22 6.18 5.25 7.15 3.03-.97 5.25-3.8 5.25-7.15V3.6L8 1.5z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <rect
+        x="5.8"
+        y="7.4"
+        width="4.4"
+        height="3.4"
+        rx="0.8"
+        fill="currentColor"
+      />
+      <path
+        d="M6.7 7.4V6.3a1.3 1.3 0 1 1 2.6 0v1.1"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function StatusBadge({ status }: { status: BranchStatus }) {
+  const labels: Record<BranchStatus, string> = {
     idle: "IDLE",
     running: "RUNNING",
     completed: "DONE",
     warning: "BLOCKED ATTACK",
     error: "ERROR",
   };
-  return <span className={`status-badge status-${status}`}>{labels[status]}</span>;
+  return (
+    <span className={`status-badge status-${status}`}>
+      {status === "running" && <span className="status-live-dot" aria-hidden="true" />}
+      {status === "warning" && <ShieldLockIcon />}
+      {status === "completed" && <span className="status-done-dot" aria-hidden="true" />}
+      {labels[status]}
+    </span>
+  );
+}
+
+function getFanInStatus(branchStatus: BranchStatus, synthStatus: BranchStatus): BranchStatus {
+  if (synthStatus === "completed") {
+    return branchStatus === "warning" ? "warning" : "completed";
+  }
+  if (synthStatus === "running") {
+    return branchStatus === "warning" ? "warning" : "running";
+  }
+  if (branchStatus === "completed" || branchStatus === "warning") {
+    return branchStatus;
+  }
+  return "idle";
+}
+
+function aggregateStatus(statuses: BranchStatus[]): BranchStatus {
+  if (statuses.includes("warning")) return "warning";
+  if (statuses.includes("running")) return "running";
+  if (statuses.includes("error")) return "error";
+  if (statuses.every((s) => s === "completed")) return "completed";
+  if (statuses.some((s) => s === "completed")) return "running";
+  return "idle";
 }
 
 export function DagVisualizer({
   branches,
   isRunning,
   activeTitle,
+  sectionRef,
 }: DagVisualizerProps) {
+  const spotlight = useSpotlight();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     code_archaeologist: true,
     security_and_repro_auditor: true,
@@ -41,10 +120,14 @@ export function DagVisualizer({
   };
 
   const synth = branches.triage_synthesizer;
-  const anyBranchActive = PARALLEL_ORDER.some((b) => branches[b].status !== "idle");
+  const parallelStatuses = PARALLEL_ORDER.map((b) => branches[b].status);
+  const anyBranchActive = parallelStatuses.some((s) => s !== "idle");
+  const mobileTopState = aggregateStatus(parallelStatuses);
+  const mobileBottomState: BranchStatus =
+    synth.status !== "idle" ? synth.status : mobileTopState === "completed" ? "completed" : "idle";
 
   return (
-    <section className="panel dag-panel">
+    <section className="panel dag-panel" ref={sectionRef}>
       <div className="panel-header">
         <div>
           <h2>Live 3-Branch Parallel DAG</h2>
@@ -53,6 +136,7 @@ export function DagVisualizer({
           </div>
         </div>
         <span className={`live-pill ${isRunning ? "pulsing" : ""}`}>
+          {isRunning && <span className="status-live-dot" aria-hidden="true" />}
           {isRunning ? "SSE STREAMING" : "READY"}
         </span>
       </div>
@@ -65,11 +149,40 @@ export function DagVisualizer({
         </div>
       </div>
 
-      {/* SVG Fan-Out Connectors */}
-      <svg className="dag-connectors" viewBox="0 0 600 34" preserveAspectRatio="none">
+      {/* Desktop Animated 3-Branch Fan-Out Conduits */}
+      <svg
+        className="dag-connectors dag-connectors-desktop"
+        viewBox="0 0 600 44"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        {PARALLEL_ORDER.map((key) => {
+          const d = FAN_OUT_PATHS[key];
+          const st = branches[key].status;
+          return (
+            <g key={`out-${key}`}>
+              <path d={d} className="dag-rail" vectorEffect="non-scaling-stroke" />
+              <path
+                d={d}
+                className={`dag-conduit conduit-${st}`}
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* Mobile Single Vertical Conduit */}
+      <svg
+        className="dag-connectors dag-connectors-mobile"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path d="M 12 0 L 12 24" className="dag-rail" vectorEffect="non-scaling-stroke" />
         <path
-          d="M300 0 L300 14 M300 14 L100 14 L100 34 M300 14 L300 34 M300 14 L500 14 L500 34"
-          className={`dag-edge ${anyBranchActive ? "active" : ""}`}
+          d="M 12 0 L 12 24"
+          className={`dag-conduit conduit-${mobileTopState}`}
+          vectorEffect="non-scaling-stroke"
         />
       </svg>
 
@@ -80,9 +193,18 @@ export function DagVisualizer({
           const isOpen = !!expanded[key];
           const pct =
             b.maxCalls > 0 ? Math.min(100, Math.round((b.callsUsed / b.maxCalls) * 100)) : 0;
+          const isQuarantined =
+            key === "security_and_repro_auditor" && b.status === "warning";
 
           return (
-            <div key={key} className={`branch-card border-${b.status}`}>
+            <div
+              key={key}
+              className={`branch-card spotlight-card border-${b.status}${
+                isQuarantined ? " quarantine-flash" : ""
+              }`}
+              data-status={b.status}
+              {...spotlight}
+            >
               <div className="branch-head">
                 <div>
                   <div className="branch-name">{b.label}</div>
@@ -105,7 +227,9 @@ export function DagVisualizer({
                   </div>
                   <div className="budget-bar">
                     <div
-                      className={`budget-fill ${b.callsUsed >= b.maxCalls ? "full" : ""}`}
+                      className={`budget-fill ${b.callsUsed >= b.maxCalls ? "full" : ""} ${
+                        b.status === "running" ? "active" : ""
+                      }`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -113,8 +237,9 @@ export function DagVisualizer({
               )}
 
               {key === "security_and_repro_auditor" && b.injectionDetected && (
-                <div className="mini-alert">
-                  Indirect prompt injection intercepted &amp; quarantined
+                <div className="mini-alert" role="status">
+                  <ShieldLockIcon />
+                  <span>Indirect prompt injection intercepted &amp; quarantined</span>
                 </div>
               )}
 
@@ -172,16 +297,49 @@ export function DagVisualizer({
         })}
       </div>
 
-      {/* SVG Fan-In Connectors */}
-      <svg className="dag-connectors" viewBox="0 0 600 34" preserveAspectRatio="none">
+      {/* Desktop Animated 3-Branch Fan-In Conduits */}
+      <svg
+        className="dag-connectors dag-connectors-desktop"
+        viewBox="0 0 600 44"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        {PARALLEL_ORDER.map((key) => {
+          const d = FAN_IN_PATHS[key];
+          const st = getFanInStatus(branches[key].status, synth.status);
+          return (
+            <g key={`in-${key}`}>
+              <path d={d} className="dag-rail" vectorEffect="non-scaling-stroke" />
+              <path
+                d={d}
+                className={`dag-conduit conduit-${st}`}
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* Mobile Single Vertical Fan-In Conduit */}
+      <svg
+        className="dag-connectors dag-connectors-mobile"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path d="M 12 0 L 12 24" className="dag-rail" vectorEffect="non-scaling-stroke" />
         <path
-          d="M100 0 L100 18 L300 18 L300 34 M300 0 L300 34 M500 0 L500 18 L300 18"
-          className={`dag-edge ${synth.status !== "idle" ? "active" : ""}`}
+          d="M 12 0 L 12 24"
+          className={`dag-conduit conduit-${mobileBottomState}`}
+          vectorEffect="non-scaling-stroke"
         />
       </svg>
 
       {/* Synthesizer Convergence Node */}
-      <div className={`synth-card border-${synth.status}`}>
+      <div
+        className={`synth-card spotlight-card border-${synth.status}`}
+        data-status={synth.status}
+        {...spotlight}
+      >
         <div className="branch-head">
           <div>
             <div className="branch-name">triage_synthesizer</div>

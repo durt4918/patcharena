@@ -1,3 +1,4 @@
+import { useSpotlight } from "../hooks/useSpotlight";
 import type { MetricsResponse } from "../types";
 
 interface BenchmarkChartProps {
@@ -5,6 +6,7 @@ interface BenchmarkChartProps {
 }
 
 export function BenchmarkChart({ metrics }: BenchmarkChartProps) {
+  const spotlight = useSpotlight();
   if (!metrics?.v0_benchmark.summary.single || !metrics?.v0_benchmark.summary.parallel) {
     return null;
   }
@@ -32,7 +34,7 @@ export function BenchmarkChart({ metrics }: BenchmarkChartProps) {
   const maxLatency = Math.max(single.avg_latency_s, parallel.avg_latency_s);
 
   return (
-    <section className="panel bench-panel">
+    <section className="panel bench-panel spotlight-card" {...spotlight}>
       <div className="panel-header">
         <div>
           <h2>v0 Benchmark: Single vs. Parallel</h2>

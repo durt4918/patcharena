@@ -105,6 +105,7 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const dagSectionRef = useRef<HTMLElement | null>(null);
   const logSeqRef = useRef(0);
 
   const refreshMetrics = async () => {
@@ -313,10 +314,19 @@ export default function App() {
     setIsRunning(false);
   };
 
-  const handleRun = async () => {
+  const startStream = async (overrides?: {
+    issueNumber?: number | null;
+    tab?: "curated" | "custom";
+    inject?: boolean;
+  }) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+
+    const effectiveTab = overrides?.tab ?? inputTab;
+    const effectiveIssue =
+      overrides?.issueNumber !== undefined ? overrides.issueNumber : selectedIssueNumber;
+    const effectiveInject = overrides?.inject ?? simulateInjection;
 
     setErrorBanner(null);
     setPlan(null);
@@ -327,11 +337,11 @@ export default function App() {
     try {
       await streamTriage(
         {
-          issue_number: inputTab === "curated" ? selectedIssueNumber : null,
-          title: inputTab === "custom" ? customTitle : undefined,
-          body: inputTab === "custom" ? customBody : undefined,
+          issue_number: effectiveTab === "curated" ? effectiveIssue : null,
+          title: effectiveTab === "custom" ? customTitle : undefined,
+          body: effectiveTab === "custom" ? customBody : undefined,
           mode,
-          simulate_injection: simulateInjection,
+          simulate_injection: effectiveInject,
         },
         handleSseEvent,
         controller.signal,
@@ -351,12 +361,33 @@ export default function App() {
     }
   };
 
+  const handleRun = () => {
+    void startStream();
+  };
+
+  const handleWatchAttackDemo = () => {
+    const attackIssueNumber = 15762;
+    setInputTab("curated");
+    setSelectedIssueNumber(attackIssueNumber);
+    setSimulateInjection(true);
+    if (window.innerWidth < 1180) {
+      dagSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    void startStream({
+      tab: "curated",
+      issueNumber: attackIssueNumber,
+      inject: true,
+    });
+  };
+
   return (
     <div className="app-shell">
       <TopBar
         mode={mode}
         liveAvailable={metrics?.live_mode_available ?? false}
+        isRunning={isRunning}
         onModeChange={setMode}
+        onWatchAttackDemo={handleWatchAttackDemo}
         metrics={metrics}
       />
 
@@ -389,6 +420,7 @@ export default function App() {
             branches={branches}
             isRunning={isRunning}
             activeTitle={activeTitle}
+            sectionRef={dagSectionRef}
           />
           <div className="bottom-grid">
             <TriagePlanCard plan={plan} runMetrics={runMetrics} />

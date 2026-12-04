@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSpotlight } from "../hooks/useSpotlight";
 import type { RunMetrics, TriagePlan } from "../types";
 
 interface TriagePlanCardProps {
@@ -8,17 +9,19 @@ interface TriagePlanCardProps {
 
 export function TriagePlanCard({ plan, runMetrics }: TriagePlanCardProps) {
   const [copied, setCopied] = useState(false);
+  const spotlight = useSpotlight();
 
   if (!plan) {
     return (
-      <section className="panel plan-panel empty-plan">
+      <section className="panel plan-panel spotlight-card empty-plan" {...spotlight}>
         <div className="panel-header">
           <h2>Validated TriagePlan</h2>
           <span className="schema-pill">Pydantic v2 Schema</span>
         </div>
         <div className="empty-state">
-          Run a triage trace to inspect the schema-validated output, verified file paths,
-          injection defense audit, and copyable pytest reproduction.
+          Run a triage trace — or click <strong>▶ Watch Attack Demo</strong> above — to
+          inspect the schema-validated output, verified file paths, injection defense audit,
+          and copyable pytest reproduction.
         </div>
       </section>
     );
@@ -37,7 +40,11 @@ export function TriagePlanCard({ plan, runMetrics }: TriagePlanCardProps) {
   };
 
   return (
-    <section className="panel plan-panel">
+    <section
+      className="panel plan-panel spotlight-card plan-reveal"
+      data-status={plan.injection_risk_detected ? "warning" : "completed"}
+      {...spotlight}
+    >
       <div className="panel-header">
         <div className="plan-title-row">
           <h2>Validated TriagePlan</h2>
