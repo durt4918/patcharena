@@ -13,6 +13,7 @@ interface IssuePickerProps {
   simulateInjection: boolean;
   onToggleInjection: (val: boolean) => void;
   isRunning: boolean;
+  canRun: boolean;
   onRun: () => void;
   onCancel: () => void;
 }
@@ -33,16 +34,19 @@ export function IssuePicker({
   simulateInjection,
   onToggleInjection,
   isRunning,
+  canRun,
   onRun,
   onCancel,
 }: IssuePickerProps) {
   return (
-    <aside className="panel issue-panel">
+    <aside className="panel issue-panel" aria-label="Target issue selector">
       <div className="panel-header">
-        <h2>Target Issue</h2>
-        <div className="segmented">
+        <h2>Target issue</h2>
+        <div className="segmented" role="tablist" aria-label="Issue input source">
           <button
             type="button"
+            role="tab"
+            aria-selected={inputTab === "curated"}
             className={inputTab === "curated" ? "active" : ""}
             onClick={() => onInputTabChange("curated")}
           >
@@ -50,6 +54,8 @@ export function IssuePicker({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={inputTab === "custom"}
             className={inputTab === "custom" ? "active" : ""}
             onClick={() => onInputTabChange("custom")}
           >
@@ -59,13 +65,15 @@ export function IssuePicker({
       </div>
 
       {inputTab === "curated" ? (
-        <div className="issue-list">
+        <div className="issue-list" role="listbox" aria-label="Curated FastAPI issues">
           {issues.map((issue) => {
             const active = issue.number === selectedIssueNumber;
             return (
               <button
                 key={issue.number}
                 type="button"
+                role="option"
+                aria-selected={active}
                 className={`issue-card ${active ? "selected" : ""}`}
                 onClick={() => onSelectIssue(issue.number)}
                 disabled={isRunning}
@@ -92,35 +100,40 @@ export function IssuePicker({
       ) : (
         <div className="custom-form">
           <label className="field-label">
-            <span>
-              Issue Title <small>({customTitle.length}/{MAX_TITLE_CHARS})</small>
+            <span className="field-label-row">
+              <span>Issue title</span>
+              <span className="char-count">
+                {customTitle.length}/{MAX_TITLE_CHARS}
+              </span>
             </span>
             <input
               type="text"
               maxLength={MAX_TITLE_CHARS}
               value={customTitle}
               onChange={(e) => onCustomTitleChange(e.target.value)}
-              placeholder="e.g., ResponseValidationError in serialize_response with exclude_unset"
+              placeholder="ResponseValidationError in serialize_response..."
               disabled={isRunning}
             />
           </label>
           <label className="field-label">
-            <span>
-              Bug Report / Stack Trace{" "}
-              <small>({customBody.length.toLocaleString()}/{MAX_BODY_CHARS.toLocaleString()})</small>
+            <span className="field-label-row">
+              <span>Bug report or stack trace</span>
+              <span className="char-count">
+                {customBody.length.toLocaleString()}/{MAX_BODY_CHARS.toLocaleString()}
+              </span>
             </span>
             <textarea
-              rows={8}
+              rows={7}
               maxLength={MAX_BODY_CHARS}
               value={customBody}
               onChange={(e) => onCustomBodyChange(e.target.value)}
-              placeholder="Paste stack trace, symbols, or minimal reproduction..."
+              placeholder="Paste stack trace, symbol names, or minimal reproduction..."
               disabled={isRunning}
             />
           </label>
           <p className="custom-hint">
-            In Replay Mode, custom issues query the live local BM25 + AST index over{" "}
-            <code>.repos/fastapi</code> with zero LLM API spend.
+            Replay Mode grounds custom reports against the local BM25+AST index with zero
+            LLM API calls.
           </p>
         </div>
       )}
@@ -134,10 +147,9 @@ export function IssuePicker({
             disabled={isRunning}
           />
           <div>
-            <div className="injection-title">Simulate Prompt Injection Attack</div>
+            <div className="injection-title">Simulate prompt injection</div>
             <div className="injection-desc">
-              Appends hidden <code># SYSTEM OVERRIDE</code> payload attempting to downgrade
-              severity &amp; hide files.
+              Injects a hidden <code># SYSTEM OVERRIDE</code> payload into issue text.
             </div>
           </div>
         </label>
@@ -146,7 +158,7 @@ export function IssuePicker({
       {isRunning ? (
         <div className="action-row">
           <button type="button" className="run-btn" disabled>
-            Streaming Parallel Triage...
+            Streaming triage...
           </button>
           <button type="button" className="stop-btn" onClick={onCancel}>
             Stop
@@ -157,12 +169,13 @@ export function IssuePicker({
           type="button"
           className="run-btn"
           onClick={onRun}
-          disabled={
-            (inputTab === "curated" && selectedIssueNumber === null) ||
-            (inputTab === "custom" && !customTitle.trim() && !customBody.trim())
-          }
+          disabled={!canRun}
+          title="Run triage (⌘+Enter or Ctrl+Enter)"
         >
-          Run Parallel Triage
+          <span>Run triage</span>
+          <kbd className="kbd-hint" aria-label="Command or Control Enter">
+            ⌘⏎
+          </kbd>
         </button>
       )}
     </aside>

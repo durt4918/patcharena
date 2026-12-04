@@ -120,6 +120,8 @@ export interface BranchState {
   summary: string;
   latencyS?: number;
   tokens?: number;
+  startedAtMs?: number;
+  completedAtMs?: number;
   verifiedPaths: string[];
   injectionDetected?: boolean;
   sandboxStatus?: string;

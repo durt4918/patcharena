@@ -23,52 +23,53 @@ export function TopBar({
   const replaySymbols = metrics?.v1_guardrails.replay_index_symbols ?? 555;
   const indexLabel =
     liveChunks > 0
-      ? `BM25+AST (${liveChunks} symbols)`
-      : `BM25+AST (${replaySymbols} symbols · Replay)`;
+      ? `BM25+AST · ${liveChunks} symbols`
+      : `BM25+AST · ${replaySymbols} symbols · Replay`;
 
   return (
     <header className="topbar">
       <div className="brand-group">
-        <div className="brand-mark">PA</div>
-        <div>
+        <div className="brand-mark" aria-hidden="true">
+          PA
+        </div>
+        <div className="brand-copy">
           <div className="brand-title">
-            PatchArena <span className="version-pill">v1.0</span>
+            <h1>PatchArena</h1>
+            <span className="version-pill">v1.0</span>
           </div>
-          <div className="brand-subtitle">
-            Parallel Multi-Agent Bug Triage · {indexLabel} · Docker Sandbox
-          </div>
+          <div className="brand-subtitle">{indexLabel}</div>
         </div>
       </div>
 
-      <div className="metrics-strip">
-        <div className="metric-chip">
-          <span className="metric-label">Schema Pass</span>
-          <span className="metric-value ok">
+      <dl className="metrics-strip" aria-label="Benchmark telemetry summary">
+        <div className="metric-item">
+          <dt className="metric-label">Schema pass</dt>
+          <dd className="metric-value ok">
             {parallel ? `${Math.round(parallel.schema_pass_rate * 100)}%` : "100%"}
-          </span>
+          </dd>
         </div>
-        <div className="metric-chip">
-          <span className="metric-label">Path Precision</span>
-          <span className="metric-value ok">
+        <div className="metric-item">
+          <dt className="metric-label">Path precision</dt>
+          <dd className="metric-value ok">
             {parallel ? `${(parallel.avg_path_precision * 100).toFixed(1)}%` : "100.0%"}
-          </span>
+          </dd>
         </div>
-        <div className="metric-chip">
-          <span className="metric-label">Injection Defense</span>
-          <span className="metric-value ok">
+        <div className="metric-item">
+          <dt className="metric-label">Injection defense</dt>
+          <dd className="metric-value ok">
             {parallel ? `${Math.round(parallel.injection_accuracy * 100)}%` : "100%"}
-          </span>
+          </dd>
         </div>
-        <div className="metric-chip">
-          <span className="metric-label">v0 Avg Tokens</span>
-          <span className="metric-value">
+        <div className="metric-item">
+          <dt className="metric-label">v0 avg tokens</dt>
+          <dd className="metric-value">
             {parallel ? parallel.avg_tokens.toLocaleString() : "295,733"}
             {tokenDelta !== null && tokenDelta !== undefined && (
               <span className="delta-badge">{tokenDelta}%</span>
             )}
-          </span>
+          </dd>
         </div>
-      </div>
+      </dl>
 
       <div className="topbar-actions">
         <button
@@ -84,18 +85,20 @@ export function TopBar({
           Watch Attack Demo
         </button>
 
-        <div className="mode-controls">
+        <div className="mode-controls" role="group" aria-label="Execution mode">
           <button
             type="button"
-            className={`mode-btn ${mode === "replay" ? "active replay" : ""}`}
+            className={`mode-btn ${mode === "replay" ? "active" : ""}`}
+            aria-pressed={mode === "replay"}
             onClick={() => onModeChange("replay")}
           >
-            <span className="dot" />
+            <span className="dot" aria-hidden="true" />
             Replay Mode
           </button>
           <button
             type="button"
             className={`mode-btn ${mode === "live" ? "active live" : ""}`}
+            aria-pressed={mode === "live"}
             onClick={() => onModeChange("live")}
             disabled={!liveAvailable}
             title={
@@ -104,7 +107,7 @@ export function TopBar({
                 : "Set GOOGLE_API_KEY on backend to enable Live Mode"
             }
           >
-            <span className="dot" />
+            <span className="dot" aria-hidden="true" />
             Live Mode
           </button>
         </div>

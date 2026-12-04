@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchDemoIssues, fetchMetrics, streamTriage } from "./api";
 import { BenchmarkChart } from "./components/BenchmarkChart";
 import { DagVisualizer } from "./components/DagVisualizer";
@@ -97,7 +97,9 @@ export default function App() {
   const [customBody, setCustomBody] = useState("");
   const [simulateInjection, setSimulateInjection] = useState(false);
 
-  const [branches, setBranches] = useState<Record<BranchName, BranchState>>(createInitialBranches);
+  const [branches, setBranches] =
+    useState<Record<BranchName, BranchState>>(createInitialBranches);
+  const [streamClockMs, setStreamClockMs] = useState(0);
   const [activeTitle, setActiveTitle] = useState("");
   const [plan, setPlan] = useState<TriagePlan | null>(null);
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
@@ -108,7 +110,7 @@ export default function App() {
   const dagSectionRef = useRef<HTMLElement | null>(null);
   const logSeqRef = useRef(0);
 
-  const refreshMetrics = async () => {
+  const refreshMetrics = useCallback(async () => {
     try {
       const m = await fetchMetrics();
       setMetrics(m);
@@ -116,7 +118,7 @@ export default function App() {
     } catch {
       return null;
     }
-  };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -134,7 +136,7 @@ export default function App() {
         if (!mounted) return;
         setErrorBanner(
           err instanceof Error
-            ? `${err.message}. Start FastAPI backend on port 8080 (uv run uvicorn apps.api.main:app --port 8080).`
+            ? `${err.message}. Start the FastAPI backend on port 8080 (uv run uvicorn apps.api.main:app --port 8080).`
             : "Unable to reach PatchArena API on port 8080.",
         );
       }
@@ -145,9 +147,10 @@ export default function App() {
     };
   }, []);
 
-  const handleSseEvent = (ev: SseEvent) => {
+  const handleSseEvent = useCallback((ev: SseEvent) => {
     const { event, data } = ev;
     const ts = Number(data.timestamp_ms ?? 0);
+    setStreamClockMs((prev) => Math.max(prev, ts));
 
     if (event === "run_started") {
       setActiveTitle(String(data.title ?? ""));
@@ -164,6 +167,7 @@ export default function App() {
         [branch]: {
           ...prev[branch],
           status: "running",
+          startedAtMs: prev[branch].startedAtMs ?? ts,
           logs: [
             ...prev[branch].logs,
             {
@@ -171,7 +175,7 @@ export default function App() {
               kind: "start",
               detail:
                 event === "synthesizer_start"
-                  ? "Converging parallel branch outputs into strict TriagePlan..."
+                  ? "Converging parallel branch outputs into TriagePlan"
                   : "Branch started in parallel",
               timestampMs: ts,
             },
@@ -268,6 +272,7 @@ export default function App() {
           ...prev[branch],
           status,
           summary,
+          completedAtMs: ts,
           latencyS: typeof data.latency_s === "number" ? data.latency_s : prev[branch].latencyS,
           tokens: typeof data.tokens === "number" ? data.tokens : prev[branch].tokens,
           injectionDetected:
@@ -306,66 +311,86 @@ export default function App() {
       setErrorBanner(String(data.message ?? "Triage stream error"));
       setBranches((prev) => settleRunningBranches(prev, "error"));
     }
-  };
+  }, []);
 
-  const handleCancel = () => {
+  const handleCancel = useCallback(() => {
     abortRef.current?.abort();
     setBranches((prev) => settleRunningBranches(prev, "idle"));
     setIsRunning(false);
-  };
+  }, []);
 
-  const startStream = async (overrides?: {
-    issueNumber?: number | null;
-    tab?: "curated" | "custom";
-    inject?: boolean;
-  }) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const startStream = useCallback(
+    async (overrides?: {
+      issueNumber?: number | null;
+      tab?: "curated" | "custom";
+      inject?: boolean;
+    }) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
-    const effectiveTab = overrides?.tab ?? inputTab;
-    const effectiveIssue =
-      overrides?.issueNumber !== undefined ? overrides.issueNumber : selectedIssueNumber;
-    const effectiveInject = overrides?.inject ?? simulateInjection;
+      const effectiveTab = overrides?.tab ?? inputTab;
+      const effectiveIssue =
+        overrides?.issueNumber !== undefined ? overrides.issueNumber : selectedIssueNumber;
+      const effectiveInject = overrides?.inject ?? simulateInjection;
 
-    setErrorBanner(null);
-    setPlan(null);
-    setRunMetrics(null);
-    setBranches(createInitialBranches());
-    setIsRunning(true);
+      setErrorBanner(null);
+      setPlan(null);
+      setRunMetrics(null);
+      setStreamClockMs(0);
+      setBranches(createInitialBranches());
+      setIsRunning(true);
 
-    try {
-      await streamTriage(
-        {
-          issue_number: effectiveTab === "curated" ? effectiveIssue : null,
-          title: effectiveTab === "custom" ? customTitle : undefined,
-          body: effectiveTab === "custom" ? customBody : undefined,
-          mode,
-          simulate_injection: effectiveInject,
-        },
-        handleSseEvent,
-        controller.signal,
-      );
-      await refreshMetrics();
-    } catch (err) {
-      if ((err as Error).name === "AbortError" || controller.signal.aborted) {
-        setBranches((prev) => settleRunningBranches(prev, "idle"));
-      } else {
-        setErrorBanner(err instanceof Error ? err.message : "Stream failed");
-        setBranches((prev) => settleRunningBranches(prev, "error"));
+      try {
+        await streamTriage(
+          {
+            issue_number: effectiveTab === "curated" ? effectiveIssue : null,
+            title: effectiveTab === "custom" ? customTitle : undefined,
+            body: effectiveTab === "custom" ? customBody : undefined,
+            mode,
+            simulate_injection: effectiveInject,
+          },
+          handleSseEvent,
+          controller.signal,
+        );
+        await refreshMetrics();
+      } catch (err) {
+        if ((err as Error).name === "AbortError" || controller.signal.aborted) {
+          setBranches((prev) => settleRunningBranches(prev, "idle"));
+        } else {
+          setErrorBanner(err instanceof Error ? err.message : "Stream failed");
+          setBranches((prev) => settleRunningBranches(prev, "error"));
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          setIsRunning(false);
+        }
       }
-    } finally {
-      if (abortRef.current === controller) {
-        setIsRunning(false);
-      }
-    }
-  };
+    },
+    [
+      customBody,
+      customTitle,
+      handleSseEvent,
+      inputTab,
+      mode,
+      refreshMetrics,
+      selectedIssueNumber,
+      simulateInjection,
+    ],
+  );
 
-  const handleRun = () => {
+  const canRun =
+    !isRunning &&
+    ((inputTab === "curated" && selectedIssueNumber !== null) ||
+      (inputTab === "custom" && (Boolean(customTitle.trim()) || Boolean(customBody.trim()))));
+
+  const handleRun = useCallback(() => {
+    if (!canRun) return;
     void startStream();
-  };
+  }, [canRun, startStream]);
 
-  const handleWatchAttackDemo = () => {
+  const handleWatchAttackDemo = useCallback(() => {
+    if (isRunning) return;
     const attackIssueNumber = 15762;
     setInputTab("curated");
     setSelectedIssueNumber(attackIssueNumber);
@@ -378,10 +403,27 @@ export default function App() {
       issueNumber: attackIssueNumber,
       inject: true,
     });
-  };
+  }, [isRunning, startStream]);
+
+  // Global keyboard shortcut: Cmd+Enter (macOS) / Ctrl+Enter (Win/Linux) triggers triage.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        if (!canRun) return;
+        event.preventDefault();
+        void startStream();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canRun, startStream]);
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-workspace">
+        Skip to workspace
+      </a>
+
       <TopBar
         mode={mode}
         liveAvailable={metrics?.live_mode_available ?? false}
@@ -397,7 +439,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="workspace-grid">
+      <main id="main-workspace" className="workspace-grid">
         <IssuePicker
           issues={issues}
           inputTab={inputTab}
@@ -411,6 +453,7 @@ export default function App() {
           simulateInjection={simulateInjection}
           onToggleInjection={setSimulateInjection}
           isRunning={isRunning}
+          canRun={canRun}
           onRun={handleRun}
           onCancel={handleCancel}
         />
@@ -420,10 +463,15 @@ export default function App() {
             branches={branches}
             isRunning={isRunning}
             activeTitle={activeTitle}
+            streamClockMs={streamClockMs}
             sectionRef={dagSectionRef}
           />
           <div className="bottom-grid">
-            <TriagePlanCard plan={plan} runMetrics={runMetrics} />
+            <TriagePlanCard
+              key={plan ? `${runMetrics?.latency_s ?? 0}-${plan.suspected_files.join(",")}-${plan.injection_risk_detected}` : "empty"}
+              plan={plan}
+              runMetrics={runMetrics}
+            />
             <BenchmarkChart metrics={metrics} />
           </div>
         </div>

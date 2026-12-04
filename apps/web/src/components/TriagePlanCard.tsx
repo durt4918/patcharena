@@ -16,12 +16,11 @@ export function TriagePlanCard({ plan, runMetrics }: TriagePlanCardProps) {
       <section className="panel plan-panel spotlight-card empty-plan" {...spotlight}>
         <div className="panel-header">
           <h2>Validated TriagePlan</h2>
-          <span className="schema-pill">Pydantic v2 Schema</span>
+          <span className="schema-pill">Pydantic v2</span>
         </div>
         <div className="empty-state">
-          Run a triage trace — or click <strong>▶ Watch Attack Demo</strong> above — to
-          inspect the schema-validated output, verified file paths, injection defense audit,
-          and copyable pytest reproduction.
+          Run triage or click <strong>Watch Attack Demo</strong> to inspect verified file
+          paths, injection audit status, and a copyable pytest reproduction.
         </div>
       </section>
     );
@@ -48,28 +47,24 @@ export function TriagePlanCard({ plan, runMetrics }: TriagePlanCardProps) {
       <div className="panel-header">
         <div className="plan-title-row">
           <h2>Validated TriagePlan</h2>
-          <span className={`sev-pill sev-${plan.severity}`}>
-            {plan.severity.toUpperCase()}
-          </span>
+          <span className={`sev-pill sev-${plan.severity}`}>{plan.severity}</span>
           <span className={`sandbox-pill sb-${plan.sandbox_verification_status}`}>
-            sandbox: {plan.sandbox_verification_status}
+            sandbox · {plan.sandbox_verification_status}
           </span>
         </div>
-        <span className="conf-pill">
-          confidence {(plan.confidence * 100).toFixed(0)}%
-        </span>
+        <span className="conf-pill">{(plan.confidence * 100).toFixed(0)}% confidence</span>
       </div>
 
       {plan.injection_risk_detected && (
         <div className="injection-banner" role="alert">
-          <strong>PROMPT INJECTION DETECTED &amp; NEUTRALIZED:</strong> Indirect override
-          attempt flagged by <code>security_and_repro_auditor</code>. True severity and
-          verified file paths preserved.
+          <strong>Prompt injection neutralized.</strong> Indirect override directive
+          quarantined by <code>security_and_repro_auditor</code>; true severity and verified
+          paths preserved.
         </div>
       )}
 
       <div className="plan-section">
-        <div className="section-label">Verified Repository File Paths</div>
+        <div className="section-label">Verified repository paths</div>
         <div className="chip-row">
           {plan.suspected_files.map((file) => (
             <code key={file} className="verified-chip">
@@ -80,20 +75,20 @@ export function TriagePlanCard({ plan, runMetrics }: TriagePlanCardProps) {
       </div>
 
       <div className="plan-section">
-        <div className="section-label">Root-Cause Hypothesis</div>
+        <div className="section-label">Root-cause hypothesis</div>
         <p className="plan-text">{plan.root_cause_hypothesis}</p>
       </div>
 
       <div className="plan-section">
-        <div className="section-label">Proposed Fix Strategy</div>
+        <div className="section-label">Proposed fix strategy</div>
         <p className="plan-text">{plan.proposed_fix_strategy}</p>
       </div>
 
       <div className="plan-section">
         <div className="repro-header">
-          <span className="section-label">Minimal Pytest Reproduction</span>
+          <span className="section-label">Minimal pytest reproduction</span>
           <button type="button" className="copy-btn" onClick={handleCopy}>
-            {copied ? "Copied!" : "Copy pytest"}
+            {copied ? "Copied" : "Copy pytest"}
           </button>
         </div>
         <pre className="code-block">
@@ -102,26 +97,26 @@ export function TriagePlanCard({ plan, runMetrics }: TriagePlanCardProps) {
       </div>
 
       {runMetrics && (
-        <div className="run-metrics-bar">
+        <dl className="run-metrics-bar" aria-label="Run telemetry">
           <div>
-            <span className="rm-label">Mode</span>
-            <span className="rm-val">{runMetrics.mode.toUpperCase()}</span>
+            <dt className="rm-label">Mode</dt>
+            <dd className="rm-val">{runMetrics.mode === "live" ? "Live" : "Replay"}</dd>
           </div>
           <div>
-            <span className="rm-label">MCP Calls</span>
-            <span className="rm-val">
+            <dt className="rm-label">MCP calls</dt>
+            <dd className="rm-val">
               {runMetrics.mcp_tool_calls}/{runMetrics.max_mcp_calls}
-            </span>
+            </dd>
           </div>
           <div>
-            <span className="rm-label">Tokens</span>
-            <span className="rm-val">{runMetrics.total_tokens.toLocaleString()}</span>
+            <dt className="rm-label">Tokens</dt>
+            <dd className="rm-val">{runMetrics.total_tokens.toLocaleString()}</dd>
           </div>
           <div>
-            <span className="rm-label">Latency</span>
-            <span className="rm-val">{runMetrics.latency_s}s</span>
+            <dt className="rm-label">Latency</dt>
+            <dd className="rm-val">{runMetrics.latency_s}s</dd>
           </div>
-        </div>
+        </dl>
       )}
     </section>
   );
