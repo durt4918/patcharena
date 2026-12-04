@@ -14,6 +14,10 @@
 - *Hosted on Render's free tier — first wake-up after idle takes ~50 seconds.*
 - Explore 5 curated real FastAPI issues (`#16417`, `#16010`, `#15764`, `#15762`, `#14508`), test custom bug reports, watch the live 3-branch parallel DAG stream over SSE, and toggle **Simulate Prompt Injection Attack** with zero API keys required.
 
+![PatchArena Parallel Multi-Agent Bug Triage Dashboard](docs/patcharena-hero.jpg)
+
+*3-branch parallel Google ADK execution waterfall, real-time OWASP LLM01 prompt-injection quarantine, isolated Docker `--network=none` pytest reproduction, and schema-validated `TriagePlan` output.*
+
 ---
 
 ## Architecture
