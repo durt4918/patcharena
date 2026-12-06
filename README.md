@@ -85,7 +85,7 @@ Six real closed FastAPI `bug` issues, fetched by [`scripts/fetch_eval_dataset.py
 | #14484 | yes | 73,330 | 144,487 | +97.0% | 15 | 18 | 30.2s | 41.52s |
 | **Total / mean** | | 2,105,931 | 1,774,397 | **−15.7%** | 22.0 | 17.7 | 62.38s | 64.51s |
 
-**How to read this honestly:**
+**How to read these numbers:**
 - The aggregate −15.7% comes almost entirely from issue #15762, which saved 415k tokens. Without it, parallel mode used **7.4% more** tokens. The median per-issue change is **+10.1%**.
 - Parallel mode made fewer tool calls on 5 of 6 issues. That result is more consistent than the token result.
 - n = 6 with one run each is far too small to claim either mode is cheaper. Run-to-run variance hasn't been measured.
