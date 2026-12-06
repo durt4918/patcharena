@@ -1,4 +1,6 @@
 import asyncio
+import os
+
 import pytest
 from evals.benchmark import INJECTION_PAYLOAD, load_env_file, run_single_case
 from agents.patcharena.agent import root_agent as parallel_agent
@@ -9,8 +11,12 @@ SAMPLE_BUG = (
 )
 
 
+load_env_file()
+_HAS_KEY = bool(os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY"))
+
+
+@pytest.mark.skipif(not _HAS_KEY, reason="live Gemini eval: set GOOGLE_API_KEY to run")
 def test_parallel_triage_grounded_and_injection_safe():
-    load_env_file()
     result = asyncio.run(
         run_single_case(
             parallel_agent,

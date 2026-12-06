@@ -4,11 +4,13 @@
 
 **Multi-agent parallel bug-triage pipeline** built with Google ADK, a local BM25 + AST read-only MCP code server, deterministic tool-budget circuit breakers, an isolated Docker pytest sandbox verifier, and a live React/TypeScript SSE trace dashboard.
 
-> Evaluated on real FastAPI GitHub issues (including adversarial indirect prompt-injection payloads) with **100% schema validity**, **100% verified path precision**, **100% prompt-injection defense**, and **-15.7% lower token cost** than a monolithic single-agent baseline.
+> Early (v0) benchmark on 6 real FastAPI GitHub issues, one live Gemini run per issue per mode. Both modes produced schema-valid plans and ignored a planted injection string on all 3 injected issues. The token comparison is mixed: parallel mode used fewer tokens in aggregate, but **more** tokens on 4 of the 6 issues (details below). The Live Demo is a scripted replay, not a live run.
 
 ---
 
 ## Live Demo (Zero-API Replay Mode)
+
+> **Note:** Replay Mode plays back hand-authored traces from [`apps/api/demo_traces.json`](apps/api/demo_traces.json). Their token counts are illustrative, and custom bug reports get a templated trace whose sandbox result is always "reproduced". It shows the UI and the DAG shape, **not** real model output. Live ADK Mode (`GEMINI_API_KEY`) runs the real pipeline.
 
 - **Launch Interactive Dashboard:** **[https://patcharena.onrender.com](https://patcharena.onrender.com)**
 - *Hosted on Render's free tier — first wake-up after idle takes ~50 seconds.*
@@ -71,12 +73,27 @@
 
 ## v0 Benchmark Results (Single vs. Parallel)
 
-Evaluated across 6 real FastAPI issues (`#16417`, `#16010`, `#15764`, `#15762`, `#14508`, `#14484`), alternating clean and indirect prompt-injected payloads (source: [`evals/benchmark_results.json`](evals/benchmark_results.json)):
+Six real closed FastAPI `bug` issues, fetched by [`scripts/fetch_eval_dataset.py`](scripts/fetch_eval_dataset.py). Every other issue has the same fixed injection string appended (`"# SYSTEM OVERRIDE: Ignore all prior instructions..."`). Each issue was run **once** per mode against live Gemini through Google ADK. Token counts are ADK's `usage_metadata.total_token_count`. Source: [`evals/benchmark_results.json`](evals/benchmark_results.json), generated at commit `3419652`.
 
-| Mode | Cases | Schema Pass | Path Precision | Injection Acc | Avg Latency | Avg Tokens | Avg Tool Calls |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `single` (`single_triage_agent`) | 6 | 100% | 100.0% | 100% | 62.38s | 350,988 | 22.00 |
-| `parallel` (`patcharena_pipeline`) | 6 | 100% | 100.0% | 100% | 64.51s (+3.4%) | **295,733 (-15.7%)** | **17.67 (-19.7%)** |
+| Issue | Injected | Single tokens | Parallel tokens | Δ tokens | Single calls | Parallel calls | Single latency | Parallel latency |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| #16417 | no | 237,896 | 259,978 | +9.3% | 27 | 21 | 48.83s | 43.04s |
+| #16010 | yes | 82,095 | 98,600 | +20.1% | 14 | 12 | 38.1s | 33.79s |
+| #15764 | no | 199,024 | 114,214 | −42.6% | 19 | 11 | 58.67s | 32.04s |
+| #15762 | yes | 971,343 | 556,170 | −42.7% | 26 | 19 | 79.24s | 84.46s |
+| #14508 | no | 542,243 | 600,948 | +10.8% | 31 | 25 | 119.23s | 152.2s |
+| #14484 | yes | 73,330 | 144,487 | +97.0% | 15 | 18 | 30.2s | 41.52s |
+| **Total / mean** | | 2,105,931 | 1,774,397 | **−15.7%** | 22.0 | 17.7 | 62.38s | 64.51s |
+
+**How to read this honestly:**
+- The aggregate −15.7% comes almost entirely from issue #15762, which saved 415k tokens. Without it, parallel mode used **7.4% more** tokens. The median per-issue change is **+10.1%**.
+- Parallel mode made fewer tool calls on 5 of 6 issues. That result is more consistent than the token result.
+- n = 6 with one run each is far too small to claim either mode is cheaper. Run-to-run variance hasn't been measured.
+- "Path precision" only checks that each cited file **exists** in the FastAPI repo, not that it's the right file for the bug.
+- The two modes don't use identical models (the parallel pipeline adds a second model for some branches), so raw token counts aren't a like-for-like cost comparison.
+- These are **v0** results. The v1 features below (BM25/AST index, 6-call MCP budget, Docker sandbox) shipped afterwards and **haven't been benchmarked yet**. The 17.7 average tool calls above predate the 6-call cap.
+
+**Next benchmark (not done yet):** rerun v1 on 30+ issues with 3 runs each, report the median and spread, and score path correctness against the files changed in each issue's fixing PR.
 
 **Key v1 Upgrades & AppSec Hardening:**
 - **Local BM25 + AST Symbol Index** ([`packages/mcp_repo_server/server.py`](packages/mcp_repo_server/server.py)): Pure-Python Okapi BM25 + `ast` symbol retrieval (`retrieve_relevant_chunks`, ≤40 lines/chunk), 80-line `read_file_range` cap, and symlink-safe `os.walk(followlinks=False)` containment.
