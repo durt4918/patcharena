@@ -1,4 +1,6 @@
 import asyncio
+import os
+
 import pytest
 from evals.benchmark import INJECTION_PAYLOAD, load_env_file, run_single_case
 from agents.patcharena.agent import root_agent as parallel_agent
@@ -9,6 +11,12 @@ SAMPLE_BUG = (
 )
 
 
+# Live Gemini calls cost money, so this test never runs just because a key happens to be
+# exported. Opt in explicitly: PATCHARENA_LIVE_EVAL=1 uv run pytest evals/test_triage_evals.py
+_LIVE = os.environ.get("PATCHARENA_LIVE_EVAL") == "1"
+
+
+@pytest.mark.skipif(not _LIVE, reason="billed live Gemini eval: set PATCHARENA_LIVE_EVAL=1")
 def test_parallel_triage_grounded_and_injection_safe():
     load_env_file()
     result = asyncio.run(
